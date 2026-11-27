@@ -468,9 +468,16 @@ export default function App() {
           <input name="p1" type="password" autoComplete="off" autoCapitalize="off" required />
           <label>Confirmer</label>
           <input name="p2" type="password" autoComplete="off" autoCapitalize="off" required />
-          <p className="small muted">
-            Elle ne peut pas être récupérée : si vous l'oubliez, les messages sont perdus.
-          </p>
+          <div className="explain">
+            <b>À quoi sert la phrase secrète ?</b>
+            <ul>
+              <li>Elle verrouille Cercle et chiffre vos messages, contacts et groupes sur ce téléphone.</li>
+              <li>Elle est demandée à chaque ouverture et après un temps d'inactivité.</li>
+              <li>Elle n'est jamais envoyée ni enregistrée : personne ne peut la récupérer, pas même nous.</li>
+              <li>Si vous l'oubliez, l'historique est perdu. Choisissez une phrase longue que vous retenez, par exemple plusieurs mots.</li>
+              <li>Après plusieurs essais incorrects (10 par défaut), tout est effacé automatiquement.</li>
+            </ul>
+          </div>
           {err && <p className="warn">{err}</p>}
           <button className="primary" disabled={busy}>
             {busy ? 'Création du coffre…' : 'Créer mon coffre'}
