@@ -16,6 +16,14 @@
 
 `npm test` : tests de la couche crypto.
 
+## Groupes
+
+- « ＋ Groupe » : choisir un nom et des contacts (20 membres max, vous compris).
+- Chaque message est chiffré séparément pour chaque membre et envoyé dans sa boîte : le relais ne connaît pas la notion de groupe.
+- Le créateur est administrateur : lui seul peut renommer, ajouter ou retirer des membres. Tout membre peut quitter.
+- Un message de groupe n'est accepté que d'un membre connu du groupe ; les invitations et modifications ne sont acceptées que de l'administrateur.
+- Limite : si l'administrateur quitte, le groupe continue mais sa composition ne peut plus changer.
+
 ## Limites à connaître
 
 - Une PWA ne peut pas recevoir de notification quand elle est fermée : les messages arrivent à l'ouverture (puis toutes les 4 s).

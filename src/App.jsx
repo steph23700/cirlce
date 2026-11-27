@@ -9,6 +9,15 @@ import { panic } from './panic.js'
 
 const MAX_TEXT = 4000
 const POLL_MS = 4000
+const MAX_MEMBERS = 20
+const validGid = (g) => typeof g === 'string' && /^g_[0-9a-f]{24}$/.test(g)
+const validPk = (p) => {
+  try {
+    return typeof p === 'string' && unb64(p).length === 32
+  } catch {
+    return false
+  }
+}
 
 // ---------- Bouton panic : maintenir 0,8 s ----------
 function PanicButton({ onTrigger, label = 'PANIC' }) {
@@ -214,26 +223,74 @@ export default function App() {
       const msgs = { ...dataRef.current.msgs }
       const touched = new Set()
       let cdirty = false
+      const me = identity.pk
+      const who = (pk) => contacts.find((x) => !x.group && x.pk === pk)?.name || 'Inconnu ' + mailboxId(pk).slice(0, 4)
+      const addIn = (cid, msg) => {
+        const list = msgs[cid] || []
+        if (list.some((x) => x.id === msg.id)) return
+        msgs[cid] = [...list, msg]
+        touched.add(cid)
+        if (msg.dir !== 'sys' && viewRef.current.cid !== cid) {
+          contacts = contacts.map((x) => (x.id === cid ? { ...x, unread: (x.unread || 0) + 1 } : x))
+          cdirty = true
+        }
+      }
       for (const r of rows) {
         try {
           const m = decryptMessage(identity, r.payload)
-          if (m.senderPk === identity.pk) continue
-          if (typeof m.id !== 'string' || typeof m.text !== 'string' || typeof m.t !== 'number') continue
+          if (m.senderPk === me) continue
+          if (typeof m.id !== 'string' || typeof m.t !== 'number') continue
+          // Invitation / mise à jour de groupe : acceptée uniquement de l'administrateur du groupe
+          if (m.k === 'gi') {
+            if (!validGid(m.g) || typeof m.gn !== 'string') continue
+            if (!Array.isArray(m.gm) || m.gm.length > MAX_MEMBERS || !m.gm.every(validPk)) continue
+            const members = [...new Set(m.gm)]
+            const g = contacts.find((x) => x.group && x.id === m.g)
+            if (!g) {
+              if (m.o !== m.senderPk || !members.includes(me) || !members.includes(m.senderPk)) continue
+              contacts = [
+                ...contacts,
+                { id: m.g, group: true, name: m.gn.slice(0, 40) || 'Groupe', members, owner: m.senderPk, unread: 1, addedAt: Date.now() },
+              ]
+              cdirty = true
+              addIn(m.g, { id: m.id, dir: 'sys', t: m.t, text: `${who(m.senderPk)} vous a ajouté au groupe` })
+            } else {
+              if (g.owner !== m.senderPk) continue
+              const inGroup = members.includes(me)
+              contacts = contacts.map((x) =>
+                x.id === g.id ? { ...x, name: m.gn.slice(0, 40) || x.name, members, left: !inGroup } : x
+              )
+              cdirty = true
+              addIn(g.id, {
+                id: m.id, dir: 'sys', t: m.t,
+                text: inGroup ? 'Le groupe a été modifié' : 'Vous avez été retiré du groupe',
+              })
+            }
+            continue
+          }
+          if (m.k === 'gl') {
+            const g = contacts.find((x) => x.group && x.id === m.g)
+            if (!g || !g.members.includes(m.senderPk)) continue
+            const name = who(m.senderPk)
+            contacts = contacts.map((x) => (x.id === g.id ? { ...x, members: x.members.filter((p) => p !== m.senderPk) } : x))
+            cdirty = true
+            addIn(g.id, { id: m.id, dir: 'sys', t: m.t, text: `${name} a quitté le groupe` })
+            continue
+          }
+          if (typeof m.text !== 'string') continue
+          const text = m.text.slice(0, MAX_TEXT)
+          if (m.g !== undefined) {
+            const g = contacts.find((x) => x.group && x.id === m.g)
+            if (!g || g.left || !g.members.includes(m.senderPk)) continue
+            addIn(g.id, { id: m.id, dir: 'in', t: m.t, text, from: m.senderPk })
+            continue
+          }
           const cid = mailboxId(m.senderPk)
-          let c = contacts.find((x) => x.id === cid)
-          if (!c) {
-            c = { id: cid, pk: m.senderPk, name: 'Inconnu ' + cid.slice(0, 4), unread: 0, addedAt: Date.now(), unknown: true }
-            contacts = [...contacts, c]
+          if (!contacts.some((x) => x.id === cid)) {
+            contacts = [...contacts, { id: cid, pk: m.senderPk, name: 'Inconnu ' + cid.slice(0, 4), unread: 0, addedAt: Date.now(), unknown: true }]
             cdirty = true
           }
-          const list = msgs[cid] || []
-          if (list.some((x) => x.id === m.id)) continue
-          msgs[cid] = [...list, { id: m.id, dir: 'in', t: m.t, text: m.text.slice(0, MAX_TEXT) }]
-          touched.add(cid)
-          if (viewRef.current.cid !== cid) {
-            contacts = contacts.map((x) => (x.id === cid ? { ...x, unread: (x.unread || 0) + 1 } : x))
-            cdirty = true
-          }
+          addIn(cid, { id: m.id, dir: 'in', t: m.t, text })
         } catch {
           /* message illisible ou forgé : ignoré puis supprimé du relais */
         }
@@ -263,12 +320,23 @@ export default function App() {
   }, [phase, poll])
 
   // ---------- Envoi ----------
-  const deliver = async (c, m) => {
-    let status = 'failed'
+  const pushTo = async (identity, pk, obj) => {
     try {
-      const ok = await push(c.id, encryptMessage(sess.current.identity, c.pk, { id: m.id, t: m.t, text: m.text }))
-      status = ok ? 'sent' : 'failed'
-    } catch {}
+      return Boolean(await push(mailboxId(pk), encryptMessage(identity, pk, obj)))
+    } catch {
+      return false
+    }
+  }
+
+  // Envoi séquentiel (un message chiffré distinct par destinataire, sans rafale de requêtes)
+  const deliver = async (c, m) => {
+    const identity = sess.current.identity
+    if (!identity) return
+    const targets = c.group ? c.members.filter((p) => p !== identity.pk) : [c.pk]
+    const payload = { id: m.id, t: m.t, text: m.text, ...(c.group ? { g: c.id } : {}) }
+    let ok = true
+    for (const pk of targets) if (!(await pushTo(identity, pk, payload))) ok = false
+    const status = ok ? 'sent' : 'failed'
     const cur = dataRef.current
     const list = (cur.msgs[c.id] || []).map((x) => (x.id === m.id ? { ...x, status } : x))
     const next = { ...cur, msgs: { ...cur.msgs, [c.id]: list } }
@@ -304,6 +372,48 @@ export default function App() {
     const contacts = dataRef.current.contacts.map((c) => (c.id === id ? { ...c, ...patch } : c))
     setD({ ...dataRef.current, contacts })
     await saveContacts(contacts)
+  }
+
+  // ---------- Groupes ----------
+  const broadcast = async (pks, obj) => {
+    const identity = sess.current.identity
+    for (const pk of new Set(pks)) {
+      if (pk !== identity?.pk) await pushTo(identity, pk, { id: randomId(), t: Date.now(), ...obj })
+    }
+  }
+
+  const createGroup = async (name, ids) => {
+    const me = sess.current.identity.pk
+    const chosen = dataRef.current.contacts.filter((c) => !c.group && ids.includes(c.id)).map((c) => c.pk)
+    const members = [me, ...chosen].slice(0, MAX_MEMBERS)
+    const g = {
+      id: 'g_' + randomId(), group: true, name: name.trim().slice(0, 40) || 'Groupe',
+      members, owner: me, unread: 0, addedAt: Date.now(),
+    }
+    const sys = { id: randomId(), dir: 'sys', t: Date.now(), text: 'Groupe créé' }
+    const contacts = [...dataRef.current.contacts, g]
+    setD({ contacts, msgs: { ...dataRef.current.msgs, [g.id]: [sys] } })
+    await saveContacts(contacts)
+    await saveMsgs(g.id, [sys])
+    broadcast(members, { k: 'gi', g: g.id, gn: g.name, gm: members, o: me })
+    return g
+  }
+
+  const updateGroup = async (g, patch) => {
+    const members = (patch.members ?? g.members).slice(0, MAX_MEMBERS)
+    const name = (patch.name ?? g.name).trim().slice(0, 40) || g.name
+    const contacts = dataRef.current.contacts.map((x) => (x.id === g.id ? { ...x, name, members } : x))
+    const sys = { id: randomId(), dir: 'sys', t: Date.now(), text: 'Vous avez modifié le groupe' }
+    const list = [...(dataRef.current.msgs[g.id] || []), sys]
+    setD({ contacts, msgs: { ...dataRef.current.msgs, [g.id]: list } })
+    await saveContacts(contacts)
+    await saveMsgs(g.id, list)
+    broadcast([...g.members, ...members], { k: 'gi', g: g.id, gn: name, gm: members, o: g.owner })
+  }
+
+  const leaveGroup = async (g) => {
+    if (!g.left) broadcast(g.members, { k: 'gl', g: g.id })
+    await removeContact(g.id)
   }
 
   const clearChat = async (id) => {
@@ -376,6 +486,9 @@ export default function App() {
     return lb - la
   })
 
+  const nameOf = (pk) =>
+    pk === identity.pk ? 'Vous' : contacts.find((x) => !x.group && x.pk === pk)?.name || 'Inconnu ' + mailboxId(pk).slice(0, 4)
+
   const header = (title, back) => (
     <header>
       {back ? <button className="icon" onClick={() => go({ name: 'list' })}>‹</button> : <span className="title">Cercle</span>}
@@ -399,11 +512,28 @@ export default function App() {
         onOpen={() => c.unread && patchContact(c.id, { unread: 0 })}
         onRename={(n) => patchContact(c.id, { name: n, unknown: false })}
         onClear={() => clearChat(c.id)}
-        onRemove={() => removeContact(c.id)}
+        onRemove={() => (c.group ? leaveGroup(c) : removeContact(c.id))}
+        nameOf={nameOf}
+        candidates={contacts.filter((x) => !x.group && !(c.members || []).includes(x.pk))}
+        onGroupUpdate={(patch) => updateGroup(c, patch)}
         panic={<PanicButton onTrigger={doPanic} />}
       />
     )
   }
+
+  if (view.name === 'newgroup')
+    return (
+      <div className="screen">
+        {header('Nouveau groupe', true)}
+        <NewGroup
+          contacts={contacts}
+          onCreate={async (name, ids) => {
+            const g = await createGroup(name, ids)
+            go({ name: 'chat', cid: g.id })
+          }}
+        />
+      </div>
+    )
 
   if (view.name === 'add')
     return (
@@ -446,6 +576,7 @@ export default function App() {
       {header()}
       <div className="toolbar">
         <button onClick={() => go({ name: 'add' })}>＋ Contact</button>
+        <button onClick={() => go({ name: 'newgroup' })}>＋ Groupe</button>
         <button onClick={() => go({ name: 'me' })}>Mon code</button>
         <button onClick={() => go({ name: 'settings' })}>Réglages</button>
         <button onClick={lock}>🔒</button>
@@ -458,10 +589,12 @@ export default function App() {
           return (
             <li key={c.id} onClick={() => go({ name: 'chat', cid: c.id })}>
               <div className="row">
-                <b>{c.name}</b>
+                <b>{c.group ? '👥 ' : ''}{c.name}</b>
                 {c.unread > 0 && <span className="badge">{c.unread}</span>}
               </div>
-              <div className="muted small ell">{last ? (last.dir === 'out' ? 'Vous : ' : '') + last.text : 'Aucun message'}</div>
+              <div className="muted small ell">{last
+                  ? (last.dir === 'out' ? 'Vous : ' : last.dir === 'in' && c.group ? nameOf(last.from) + ' : ' : '') + last.text
+                  : 'Aucun message'}</div>
             </li>
           )
         })}
@@ -471,10 +604,12 @@ export default function App() {
 }
 
 // ---------- Conversation ----------
-function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, onClear, onRemove, panic }) {
+function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, onClear, onRemove, panic, nameOf, candidates, onGroupUpdate }) {
   const [text, setText] = useState('')
   const [info, setInfo] = useState(false)
   const [name, setName] = useState(contact.name)
+  const [addPk, setAddPk] = useState('')
+  const isOwner = contact.group && contact.owner === me.pk
   const end = useRef()
   useEffect(() => {
     onOpen()
@@ -497,11 +632,71 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
       <header>
         <button className="icon" onClick={onBack}>‹</button>
         <button className="title linklike" onClick={() => setInfo(!info)}>
-          {contact.name} {contact.unknown ? '⚠' : ''} <span className="muted small">ⓘ</span>
+          {contact.group ? '👥 ' : ''}{contact.name} {contact.unknown ? '⚠' : ''} <span className="muted small">ⓘ</span>
         </button>
         {panic}
       </header>
-      {info && (
+      {info && contact.group && (
+        <div className="info">
+          <label>Membres ({contact.members.length}/{MAX_MEMBERS})</label>
+          <ul className="members">
+            {contact.members.map((pk) => (
+              <li key={pk} className="row">
+                <span>
+                  {nameOf(pk)}
+                  {pk === contact.owner ? ' · admin' : ''}
+                </span>
+                {isOwner && !contact.left && pk !== me.pk && (
+                  <button
+                    className="linklike warn"
+                    onClick={() => confirm('Retirer ce membre du groupe ?') && onGroupUpdate({ members: contact.members.filter((p) => p !== pk) })}
+                  >
+                    retirer
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {isOwner && !contact.left && (
+            <>
+              <label>Nom du groupe</label>
+              <div className="row">
+                <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} />
+                <button onClick={() => onGroupUpdate({ name })}>OK</button>
+              </div>
+              {contact.members.length < MAX_MEMBERS && candidates.length > 0 && (
+                <>
+                  <label>Ajouter un membre</label>
+                  <div className="row">
+                    <select value={addPk} onChange={(e) => setAddPk(e.target.value)}>
+                      <option value="">Choisir un contact…</option>
+                      {candidates.map((c) => (
+                        <option key={c.id} value={c.pk}>{c.name}</option>
+                      ))}
+                    </select>
+                    <button
+                      disabled={!addPk}
+                      onClick={() => {
+                        onGroupUpdate({ members: [...contact.members, addPk] })
+                        setAddPk('')
+                      }}
+                    >
+                      Ajouter
+                    </button>
+                  </div>
+                </>
+              )}
+            </>
+          )}
+          <div className="row gap">
+            <button onClick={() => confirm('Effacer les messages de ce groupe ?') && onClear()}>Vider</button>
+            <button className="danger" onClick={() => confirm('Quitter et supprimer ce groupe ?') && onRemove()}>
+              Quitter le groupe
+            </button>
+          </div>
+        </div>
+      )}
+      {info && !contact.group && (
         <div className="info">
           {contact.unknown && <p className="warn small">Expéditeur inconnu : vérifiez son identité avant de lui faire confiance.</p>}
           <label>Nom</label>
@@ -522,9 +717,10 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
       <div className="msgs">
         {list.map((m) => (
           <div key={m.id} className={'bubble ' + m.dir}>
+            {contact.group && m.dir === 'in' && <div className="from">{nameOf(m.from)}</div>}
             <div className="txt">{m.text}</div>
             <div className="meta">
-              {fmt(m.t)}
+              {m.dir !== 'sys' && fmt(m.t)}
               {m.dir === 'out' && (
                 <>
                   {' · '}
@@ -538,6 +734,9 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
         ))}
         <div ref={end} />
       </div>
+      {contact.left ? (
+        <p className="muted small pad">Vous n'êtes plus membre de ce groupe.</p>
+      ) : (
       <form className="composer" onSubmit={submit}>
         <textarea
           rows={1}
@@ -551,7 +750,46 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
         />
         <button className="primary" disabled={!text.trim()}>Envoyer</button>
       </form>
+      )}
     </div>
+  )
+}
+
+function NewGroup({ contacts, onCreate }) {
+  const [name, setName] = useState('')
+  const [sel, setSel] = useState([])
+  const [busy, setBusy] = useState(false)
+  const people = contacts.filter((c) => !c.group)
+  const toggle = (id) => setSel((x) => (x.includes(id) ? x.filter((i) => i !== id) : [...x, id]))
+  return (
+    <form
+      className="pad"
+      onSubmit={async (e) => {
+        e.preventDefault()
+        if (!sel.length || busy) return
+        setBusy(true)
+        await onCreate(name, sel)
+      }}
+    >
+      <label>Nom du groupe</label>
+      <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} />
+      <label>Membres (jusqu'à {MAX_MEMBERS - 1} contacts)</label>
+      {people.length === 0 && <p className="muted small">Ajoutez d'abord des contacts.</p>}
+      <ul className="members">
+        {people.map((c) => (
+          <li key={c.id}>
+            <label className="check">
+              <input type="checkbox" checked={sel.includes(c.id)} disabled={!sel.includes(c.id) && sel.length >= MAX_MEMBERS - 1} onChange={() => toggle(c.id)} />
+              {c.name}
+            </label>
+          </li>
+        ))}
+      </ul>
+      <button className="primary" disabled={!sel.length || busy}>{busy ? 'Création…' : 'Créer le groupe'}</button>
+      <p className="small muted">
+        Chaque message est chiffré séparément pour chaque membre. L'administrateur (vous) peut ajouter ou retirer des membres.
+      </p>
+    </form>
   )
 }
 
