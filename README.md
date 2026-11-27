@@ -8,7 +8,7 @@
 
 ## Mise en route
 
-1. Supabase : exécuter `supabase/schema.sql` (SQL editor ou migration).
+1. Supabase : exécuter `supabase/schema.sql` puis `supabase/media.sql` (SQL editor ou migration).
 2. `cp .env.example .env` puis renseigner l'URL et la clé `anon` (publishable) du projet.
 3. `npm install && npm run dev` (test local) ou `npm run build` puis déployer `dist/` (Vercel).
 4. Sur le téléphone : ouvrir l'URL → « Ajouter à l'écran d'accueil ».
@@ -23,6 +23,13 @@
 - Le créateur est administrateur : lui seul peut renommer, ajouter ou retirer des membres. Tout membre peut quitter.
 - Un message de groupe n'est accepté que d'un membre connu du groupe ; les invitations et modifications ne sont acceptées que de l'administrateur.
 - Limite : si l'administrateur quitte, le groupe continue mais sa composition ne peut plus changer.
+
+## Photos et vocaux éphémères
+
+- Photo (recompressée, EXIF retiré) ou vocal (60 s max) : chiffrés sur le téléphone avec une clé aléatoire, déposés sur le relais, la clé voyage dans le message chiffré.
+- Chaque destinataire ne peut ouvrir le média qu'**une seule fois** ; le serveur le supprime dès que tous les destinataires (tout le groupe) l'ont ouvert, ou au bout de 7 jours. Dans la conversation, il devient « Photo ouverte ».
+- Mise en place : exécuter aussi `supabase/media.sql`.
+- Limites : aucun logiciel n'empêche une capture d'écran ; un vocal enregistré sur Android (webm) peut ne pas se lire sur iPhone.
 
 ## Limites à connaître
 

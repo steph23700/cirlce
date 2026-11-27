@@ -1,16 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   initCrypto, newSalt, deriveKey, newIdentity, mailboxId, makeCode, parseCode,
-  safetyNumber, encryptMessage, decryptMessage, randomId, b64, unb64, wipe,
+  safetyNumber, encryptMessage, decryptMessage, randomId, b64, unb64, wipe, encryptMedia, decryptMedia,
 } from './crypto.js'
 import { vaultGet, vaultPut, delRaw, loadMeta, saveMeta } from './storage.js'
-import { claim, push, pull, ack, relayConfigured } from './relay.js'
+import { claim, push, pull, ack, mediaPut, mediaGet, mediaDrop, relayConfigured } from './relay.js'
+import { compressImage, startRecording, baseMime, OK_MIME } from './media.js'
 import { panic } from './panic.js'
 import { askNotif, notifState, notifyNew, setBadge } from './notify.js'
 
 const MAX_TEXT = 4000
 const POLL_MS = 4000
 const MAX_MEMBERS = 20
+const previewOf = (m) => (m.kind === 'media' ? (m.mt === 'img' ? '📷 Photo' : '🎤 Message vocal') : m.text)
 const validGid = (g) => typeof g === 'string' && /^g_[0-9a-f]{24}$/.test(g)
 const validPk = (p) => {
   try {
@@ -61,6 +63,8 @@ export default function App() {
   const [data, setData] = useState({ contacts: [], msgs: {} })
   const [view, setView] = useState({ name: 'list' }) // list | chat | add | me | settings
   const [meta, setMeta] = useState(null)
+  const [viewer, setViewer] = useState(null) // média ouvert en plein écran
+  const viewerUrl = useRef(null)
 
   const dataRef = useRef(data)
   const viewRef = useRef(view)
@@ -98,6 +102,7 @@ export default function App() {
     dataRef.current = { contacts: [], msgs: {} }
     setData(dataRef.current)
     setBadge(0)
+    if (viewerUrl.current) URL.revokeObjectURL(viewerUrl.current)
     await panic(creds)
   }, [])
 
@@ -107,6 +112,9 @@ export default function App() {
       wipe(sess.current.key)
     } catch {}
     sess.current = { key: null, identity: null }
+    if (viewerUrl.current) URL.revokeObjectURL(viewerUrl.current)
+    viewerUrl.current = null
+    setViewer(null)
     setD({ contacts: [], msgs: {} })
     go({ name: 'list' })
     setMeta(loadMeta())
@@ -289,12 +297,19 @@ export default function App() {
             addIn(g.id, { id: m.id, dir: 'sys', t: m.t, text: `${name} a quitté le groupe` })
             continue
           }
-          if (typeof m.text !== 'string') continue
-          const text = m.text.slice(0, MAX_TEXT)
+          let item
+          if (m.k === 'm') {
+            if (m.mt !== 'img' && m.mt !== 'aud') continue
+            if (!/^[0-9a-f]{24}$/.test(m.mid || '') || !validPk(m.mk) || !OK_MIME.includes(baseMime(m.mime))) continue
+            const dur = typeof m.dur === 'number' ? Math.max(0, Math.min(600, Math.round(m.dur))) : undefined
+            item = { id: m.id, dir: 'in', t: m.t, kind: 'media', mt: m.mt, mid: m.mid, mk: m.mk, mime: baseMime(m.mime), dur }
+          } else if (typeof m.text === 'string') {
+            item = { id: m.id, dir: 'in', t: m.t, text: m.text.slice(0, MAX_TEXT) }
+          } else continue
           if (m.g !== undefined) {
             const g = contacts.find((x) => x.group && x.id === m.g)
             if (!g || g.left || !g.members.includes(m.senderPk)) continue
-            addIn(g.id, { id: m.id, dir: 'in', t: m.t, text, from: m.senderPk })
+            addIn(g.id, { ...item, from: m.senderPk })
             continue
           }
           const cid = mailboxId(m.senderPk)
@@ -302,7 +317,7 @@ export default function App() {
             contacts = [...contacts, { id: cid, pk: m.senderPk, name: 'Inconnu ' + cid.slice(0, 4), unread: 0, addedAt: Date.now(), unknown: true }]
             cdirty = true
           }
-          addIn(cid, { id: m.id, dir: 'in', t: m.t, text })
+          addIn(cid, item)
         } catch {
           /* message illisible ou forgé : ignoré puis supprimé du relais */
         }
@@ -357,6 +372,72 @@ export default function App() {
       setD(next)
       await saveMsgs(c.id, list)
     }
+  }
+
+  const sendMedia = async (c, mt, bytes, mime, dur) => {
+    const identity = sess.current.identity
+    const targets = c.group ? c.members.filter((p) => p !== identity.pk) : [c.pk]
+    if (!targets.length) throw new Error('Aucun destinataire.')
+    const m = { id: randomId(), t: Date.now(), dir: 'out', kind: 'media', mt, dur, status: 'pending' }
+    const list = [...(dataRef.current.msgs[c.id] || []), m]
+    setD({ ...dataRef.current, msgs: { ...dataRef.current.msgs, [c.id]: list } })
+    await saveMsgs(c.id, list)
+    const mid = randomId()
+    const myId = mailboxId(identity.pk)
+    let delivered = 0
+    let uploaded = false
+    try {
+      const { data, key } = encryptMedia(bytes)
+      uploaded = Boolean(await mediaPut(myId, identity.token, mid, data, targets.length))
+      if (uploaded) {
+        const payload = { id: m.id, t: m.t, k: 'm', mt, mid, mk: key, mime, ...(dur ? { dur } : {}), ...(c.group ? { g: c.id } : {}) }
+        for (const pk of targets) if (await pushTo(identity, pk, payload)) delivered++
+      }
+    } catch {}
+    if (uploaded && delivered === 0) mediaDrop(mid, myId, identity.token).catch(() => {})
+    const status = uploaded && delivered === targets.length ? 'sent' : 'failed'
+    const cur = dataRef.current
+    const next = (cur.msgs[c.id] || []).map((x) => (x.id === m.id ? { ...x, status } : x))
+    if (sess.current.key) {
+      setD({ ...cur, msgs: { ...cur.msgs, [c.id]: next } })
+      await saveMsgs(c.id, next)
+    }
+  }
+
+  // Ouverture unique : le média est lu, supprimé du relais (quand tous l'ont vu) puis effacé de la conversation.
+  const openMedia = async (c, m) => {
+    const identity = sess.current.identity
+    const patch = async (p) => {
+      const cur = dataRef.current
+      const list = (cur.msgs[c.id] || []).map((x) => (x.id === m.id ? { ...x, ...p } : x))
+      if (!sess.current.key) return
+      setD({ ...cur, msgs: { ...cur.msgs, [c.id]: list } })
+      await saveMsgs(c.id, list)
+    }
+    setViewer({ loading: true })
+    try {
+      const data = await mediaGet(m.mid, mailboxId(identity.pk), identity.token)
+      if (!data) {
+        await patch({ viewed: true, expired: true, mk: null })
+        setViewer(null)
+        alert("Ce média n'est plus disponible.")
+        return
+      }
+      await patch({ viewed: true, mk: null })
+      const bytes = decryptMedia(data, m.mk)
+      const url = URL.createObjectURL(new Blob([bytes], { type: m.mime }))
+      viewerUrl.current = url
+      setViewer({ url, mt: m.mt })
+    } catch {
+      setViewer(null)
+      alert('Impossible de charger le média. Vérifiez la connexion et réessayez.')
+    }
+  }
+
+  const closeViewer = () => {
+    if (viewerUrl.current) URL.revokeObjectURL(viewerUrl.current)
+    viewerUrl.current = null
+    setViewer(null)
   }
 
   const send = async (c, text) => {
@@ -527,6 +608,22 @@ export default function App() {
     const c = contacts.find((x) => x.id === view.cid)
     if (!c) return <div />
     return (
+      <>
+      {viewer && (
+        <div className="viewer" onClick={viewer.loading ? undefined : closeViewer}>
+          {viewer.loading && <div className="spin" />}
+          {viewer.url && viewer.mt === 'img' && <img src={viewer.url} alt="" />}
+          {viewer.url && viewer.mt === 'aud' && (
+            <audio src={viewer.url} controls autoPlay onClick={(e) => e.stopPropagation()} />
+          )}
+          {viewer.url && (
+            <>
+              <p className="small muted">Ce média disparaît dès que vous fermez cet écran.</p>
+              <button className="primary">Fermer</button>
+            </>
+          )}
+        </div>
+      )}
       <Chat
         key={c.id}
         contact={c}
@@ -542,8 +639,11 @@ export default function App() {
         nameOf={nameOf}
         candidates={contacts.filter((x) => !x.group && !(c.members || []).includes(x.pk))}
         onGroupUpdate={(patch) => updateGroup(c, patch)}
+        onSendMedia={(mt, bytes, mime, dur) => sendMedia(c, mt, bytes, mime, dur)}
+        onOpenMedia={(m) => openMedia(c, m)}
         panic={<PanicButton onTrigger={doPanic} />}
       />
+      </>
     )
   }
 
@@ -619,7 +719,7 @@ export default function App() {
                 {c.unread > 0 && <span className="badge">{c.unread}</span>}
               </div>
               <div className="muted small ell">{last
-                  ? (last.dir === 'out' ? 'Vous : ' : last.dir === 'in' && c.group ? nameOf(last.from) + ' : ' : '') + last.text
+                  ? (last.dir === 'out' ? 'Vous : ' : last.dir === 'in' && c.group ? nameOf(last.from) + ' : ' : '') + previewOf(last)
                   : 'Aucun message'}</div>
             </li>
           )
@@ -630,11 +730,59 @@ export default function App() {
 }
 
 // ---------- Conversation ----------
-function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, onClear, onRemove, panic, nameOf, candidates, onGroupUpdate }) {
+function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, onClear, onRemove, panic, nameOf, candidates, onGroupUpdate, onSendMedia, onOpenMedia }) {
   const [text, setText] = useState('')
   const [info, setInfo] = useState(false)
   const [name, setName] = useState(contact.name)
   const [addPk, setAddPk] = useState('')
+  const fileRef = useRef()
+  const [rec, setRec] = useState(null)
+  const recRef = useRef(null)
+  const [secs, setSecs] = useState(0)
+  const [mErr, setMErr] = useState('')
+  const [mBusy, setMBusy] = useState(false)
+  useEffect(() => () => recRef.current?.cancel?.(), [])
+
+  const pickImage = async (e) => {
+    const f = e.target.files?.[0]
+    e.target.value = ''
+    if (!f) return
+    setMErr('')
+    setMBusy(true)
+    try {
+      const { bytes, mime } = await compressImage(f)
+      await onSendMedia('img', bytes, mime)
+    } catch (x) {
+      setMErr(x.message || "Envoi impossible.")
+    }
+    setMBusy(false)
+  }
+  const finishRec = async (send) => {
+    const r = recRef.current
+    if (!r) return
+    recRef.current = null
+    setRec(null)
+    setSecs(0)
+    if (!send) return r.cancel()
+    setMBusy(true)
+    try {
+      const out = await r.stop()
+      if (out.dur >= 1) await onSendMedia('aud', out.bytes, out.mime, out.dur)
+    } catch (x) {
+      setMErr(x.message || "Envoi impossible.")
+    }
+    setMBusy(false)
+  }
+  const beginRec = async () => {
+    setMErr('')
+    try {
+      const r = await startRecording(setSecs, () => finishRec(true))
+      recRef.current = r
+      setRec(r)
+    } catch {
+      setMErr("Micro non autorisé ou indisponible.")
+    }
+  }
   const isOwner = contact.group && contact.owner === me.pk
   const end = useRef()
   useEffect(() => {
@@ -744,14 +892,33 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
         {list.map((m) => (
           <div key={m.id} className={'bubble ' + m.dir}>
             {contact.group && m.dir === 'in' && <div className="from">{nameOf(m.from)}</div>}
-            <div className="txt">{m.text}</div>
+            {m.kind === 'media' ? (
+              m.dir === 'in' ? (
+                m.viewed ? (
+                  <i className="muted">{m.expired ? 'Média expiré' : m.mt === 'img' ? '📷 Photo ouverte' : '🎤 Vocal écouté'}</i>
+                ) : (
+                  <button className="media-btn" onClick={() => onOpenMedia(m)}>
+                    {m.mt === 'img' ? '📷 Photo' : `🎤 Message vocal${m.dur ? ' · ' + m.dur + ' s' : ''}`}
+                    <span className="small"> — appuyer pour ouvrir (une seule fois)</span>
+                  </button>
+                )
+              ) : (
+                <i>{m.mt === 'img' ? '📷 Photo envoyée' : '🎤 Vocal envoyé'}</i>
+              )
+            ) : (
+              <div className="txt">{m.text}</div>
+            )}
             <div className="meta">
               {m.dir !== 'sys' && fmt(m.t)}
               {m.dir === 'out' && (
                 <>
                   {' · '}
                   {m.status === 'pending' ? '…' : m.status === 'failed' ? (
-                    <button className="linklike warn" onClick={() => onRetry(m)}>échec · réessayer</button>
+                    m.kind === 'media' ? (
+                      <span className="warn">échec · renvoyez le média</span>
+                    ) : (
+                      <button className="linklike warn" onClick={() => onRetry(m)}>échec · réessayer</button>
+                    )
                   ) : '✓'}
                 </>
               )}
@@ -763,19 +930,33 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
       {contact.left ? (
         <p className="muted small pad">Vous n'êtes plus membre de ce groupe.</p>
       ) : (
-      <form className="composer" onSubmit={submit}>
-        <textarea
-          rows={1}
-          value={text}
-          maxLength={MAX_TEXT}
-          placeholder="Message"
-          spellCheck={false}
-          autoComplete="off"
-          autoCorrect="off"
-          onChange={(e) => setText(e.target.value)}
-        />
-        <button className="primary" disabled={!text.trim()}>Envoyer</button>
-      </form>
+      <>
+        {mErr && <p className="warn small pad">{mErr}</p>}
+        {rec ? (
+          <div className="composer rec">
+            <span className="recdot">● {Math.floor(secs / 60)}:{String(secs % 60).padStart(2, '0')} / 1:00</span>
+            <button type="button" onClick={() => finishRec(false)}>Annuler</button>
+            <button type="button" className="primary" onClick={() => finishRec(true)}>Envoyer</button>
+          </div>
+        ) : (
+          <form className="composer" onSubmit={submit}>
+            <input ref={fileRef} type="file" accept="image/*" hidden onChange={pickImage} />
+            <button type="button" className="icon" disabled={mBusy} onClick={() => fileRef.current?.click()} aria-label="Envoyer une photo">📷</button>
+            <button type="button" className="icon" disabled={mBusy} onClick={beginRec} aria-label="Message vocal">🎤</button>
+            <textarea
+              rows={1}
+              value={text}
+              maxLength={MAX_TEXT}
+              placeholder={mBusy ? 'Envoi du média…' : 'Message'}
+              spellCheck={false}
+              autoComplete="off"
+              autoCorrect="off"
+              onChange={(e) => setText(e.target.value)}
+            />
+            <button className="primary" disabled={!text.trim()}>Envoyer</button>
+          </form>
+        )}
+      </>
       )}
     </div>
   )

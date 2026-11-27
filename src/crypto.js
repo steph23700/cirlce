@@ -109,3 +109,17 @@ export function decryptMessage(me, payloadB64) {
 
 export const randomId = () => sodium.to_hex(sodium.randombytes_buf(12))
 export const wipe = (u8) => u8 && sodium.memzero(u8)
+
+// ---------- Médias (photos, vocaux) : chiffrés avec une clé aléatoire unique, transmise dans le message ----------
+export function encryptMedia(bytes) {
+  const key = sodium.randombytes_buf(sodium.crypto_secretbox_KEYBYTES)
+  const nonce = sodium.randombytes_buf(sodium.crypto_secretbox_NONCEBYTES)
+  const blob = concat(nonce, sodium.crypto_secretbox_easy(bytes, nonce, key))
+  return { data: b64(blob), key: b64(key) }
+}
+
+export function decryptMedia(dataB64, keyB64) {
+  const blob = unb64(dataB64)
+  const n = sodium.crypto_secretbox_NONCEBYTES
+  return sodium.crypto_secretbox_open_easy(blob.slice(n), blob.slice(0, n), unb64(keyB64))
+}

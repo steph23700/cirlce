@@ -22,3 +22,9 @@ export const push = (id, payload) => rpc('cp_push', { p_id: id, p_payload: paylo
 export const pull = (id, token) => rpc('cp_pull', { p_id: id, p_token: token })
 export const ack = (id, token, ids) => rpc('cp_ack', { p_id: id, p_token: token, p_ids: ids })
 export const panicRemote = (id, token) => rpc('cp_panic', { p_id: id, p_token: token })
+
+// Médias éphémères : déposés chiffrés, lus une seule fois par destinataire, supprimés quand tous les ont ouverts.
+export const mediaPut = (owner, token, id, data, expected) =>
+  rpc('cp_media_put', { p_owner: owner, p_token: token, p_id: id, p_data: data, p_expected: expected })
+export const mediaGet = (id, viewer, token) => rpc('cp_media_get', { p_id: id, p_viewer: viewer, p_token: token })
+export const mediaDrop = (id, owner, token) => rpc('cp_media_drop', { p_id: id, p_owner: owner, p_token: token })

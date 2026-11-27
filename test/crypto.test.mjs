@@ -58,4 +58,14 @@ assert.deepEqual(C.decryptBlob(key, blob), { secret: 42 })
 assert.throws(() => C.decryptBlob(C.deriveKey('mauvaise phrase', salt), blob))
 console.log('ok  coffre local (Argon2id + secretbox)')
 
+
+// Médias chiffrés
+{
+  const raw = new Uint8Array(5000).map((_, i) => i % 251)
+  const { data, key } = C.encryptMedia(raw)
+  assert.deepEqual(C.decryptMedia(data, key), raw)
+  assert.throws(() => C.decryptMedia(data, C.encryptMedia(raw).key))
+  console.log('ok  médias : chiffrement aller-retour, mauvaise clé refusée')
+}
+
 console.log('\nTous les tests passent.')
