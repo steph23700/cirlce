@@ -70,6 +70,6 @@ header .title { flex: 1; font-weight: 600; font-size: 18px; overflow: hidden; te
 .check input { width: auto; }
 
 .explain { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 14px 0; font-size: 13px; color: var(--mut); }
-.explain b { color: var(--fg, #e8eaf0); font-size: 14px; }
+.explain b { color: var(--txt); font-size: 14px; }
 .explain ul { margin: 8px 0 0; padding-left: 18px; }
 .explain li { margin: 4px 0; }
