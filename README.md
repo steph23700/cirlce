@@ -1,0 +1,25 @@
+# Cercle — messagerie privée chiffrée (PWA)
+
+- Chiffrement de bout en bout (libsodium : X25519 + XSalsa20-Poly1305, enveloppe « sealed box »).
+- Historique stocké **uniquement sur le téléphone**, chiffré (Argon2id + secretbox), déverrouillé par phrase secrète.
+- Relais Supabase **aveugle et éphémère** : ne voit que des blobs chiffrés, supprime à la livraison, purge à 7 jours.
+- **Bouton PANIC** (maintenir 0,8 s) : efface IndexedDB, localStorage, caches, service worker + supprime la boîte du relais.
+- Effacement automatique après N phrases incorrectes (10 par défaut), verrouillage automatique.
+
+## Mise en route
+
+1. Supabase : exécuter `supabase/schema.sql` (SQL editor ou migration).
+2. `cp .env.example .env` puis renseigner l'URL et la clé `anon` (publishable) du projet.
+3. `npm install && npm run dev` (test local) ou `npm run build` puis déployer `dist/` (Vercel).
+4. Sur le téléphone : ouvrir l'URL → « Ajouter à l'écran d'accueil ».
+5. Chacun copie son code (« Mon code »), l'envoie à l'autre, l'ajoute (« ＋ Contact »), puis compare le **numéro de sécurité** en personne ou par téléphone.
+
+`npm test` : tests de la couche crypto.
+
+## Limites à connaître
+
+- Une PWA ne peut pas recevoir de notification quand elle est fermée : les messages arrivent à l'ouverture (puis toutes les 4 s).
+- Le relais voit les métadonnées (heure d'envoi, boîte destinataire, taille arrondie), pas l'expéditeur ni le contenu.
+- Sur un téléphone, aucun logiciel ne peut garantir l'effacement physique de la mémoire flash ; la protection repose sur le chiffrement : sans phrase secrète, les données effacées ou non sont illisibles.
+- Phrase oubliée = historique perdu (pas de récupération).
+- Non audité : adapté à un usage privé, à faire auditer avant tout usage public.

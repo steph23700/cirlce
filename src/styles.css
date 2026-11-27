@@ -1,0 +1,63 @@
+:root {
+  --bg: #0f1115; --panel: #181b21; --line: #262a33; --txt: #e8eaf0; --mut: #8b91a0;
+  --acc: #5b8cff; --red: #e5484d; --ok: #3fb97c;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body, #root { height: 100%; margin: 0; }
+body {
+  background: var(--bg); color: var(--txt);
+  font: 16px/1.4 -apple-system, system-ui, Segoe UI, Roboto, sans-serif;
+  -webkit-user-select: none; user-select: none; overscroll-behavior: none;
+}
+input, textarea, select { -webkit-user-select: text; user-select: text; }
+.screen { display: flex; flex-direction: column; height: 100%; max-width: 640px; margin: 0 auto; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+.center { display: grid; place-items: center; height: 100%; }
+.center-t { text-align: center; }
+.muted { color: var(--mut); } .small { font-size: 13px; } .warn { color: var(--red); } .pad { padding: 14px; }
+.spacer { flex: 1; } .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+h1 { margin: 24px 0 4px; font-size: 28px; }
+.auth { padding: 20px; }
+label { display: block; margin: 14px 0 6px; color: var(--mut); font-size: 13px; }
+input, textarea, select {
+  width: 100%; padding: 12px; background: var(--panel); color: var(--txt);
+  border: 1px solid var(--line); border-radius: 10px; font: inherit; outline: none;
+}
+input:focus, textarea:focus, select:focus { border-color: var(--acc); }
+button {
+  font: inherit; color: var(--txt); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 10px; padding: 10px 14px; cursor: pointer;
+}
+button.primary { background: var(--acc); border-color: var(--acc); color: #fff; margin-top: 16px; width: 100%; }
+button.primary:disabled { opacity: .5; }
+button.danger { color: var(--red); }
+button.icon { font-size: 26px; line-height: 1; padding: 4px 12px; background: none; border: none; }
+button.linklike { background: none; border: none; padding: 0; color: inherit; text-align: left; }
+header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+header .title { flex: 1; font-weight: 600; font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toolbar { display: flex; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.toolbar button { flex: 1; padding: 8px 4px; font-size: 14px; }
+.list { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; }
+.list li { padding: 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.list li:active { background: var(--panel); }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .gap { margin-top: 12px; }
+.badge { background: var(--acc); color: #fff; border-radius: 999px; font-size: 12px; padding: 1px 8px; }
+
+.panic {
+  position: relative; overflow: hidden; background: #2a1517; color: #ff8d90;
+  border: 1px solid #5a2327; font-weight: 700; letter-spacing: .04em; padding: 8px 12px; touch-action: none;
+}
+.panic .bar { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--red); transition: width 0s; }
+.panic.holding .bar { width: 100%; transition: width .8s linear; }
+.panic .lbl { position: relative; z-index: 1; } .panic.holding .lbl { color: #fff; }
+.auth .panic { width: 100%; padding: 14px; font-size: 16px; }
+
+.chat .msgs { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.bubble { max-width: 82%; padding: 8px 12px; border-radius: 14px; background: var(--panel); word-break: break-word; white-space: pre-wrap; }
+.bubble.out { align-self: flex-end; background: #1d3a78; }
+.bubble.in { align-self: flex-start; }
+.bubble .meta { font-size: 11px; color: var(--mut); margin-top: 2px; }
+.composer { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); align-items: flex-end; }
+.composer textarea { resize: none; max-height: 120px; }
+.composer button { margin: 0; width: auto; }
+.info { padding: 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.safety, .code { display: block; padding: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; word-break: break-all; font-size: 14px; -webkit-user-select: text; user-select: text; }
