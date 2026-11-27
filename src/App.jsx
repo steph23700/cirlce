@@ -6,6 +6,7 @@ import {
 import { vaultGet, vaultPut, delRaw, loadMeta, saveMeta } from './storage.js'
 import { claim, push, pull, ack, relayConfigured } from './relay.js'
 import { panic } from './panic.js'
+import { askNotif, notifState, notifyNew, setBadge } from './notify.js'
 
 const MAX_TEXT = 4000
 const POLL_MS = 4000
@@ -96,6 +97,7 @@ export default function App() {
     sess.current = { key: null, identity: null }
     dataRef.current = { contacts: [], msgs: {} }
     setData(dataRef.current)
+    setBadge(0)
     await panic(creds)
   }, [])
 
@@ -210,6 +212,14 @@ export default function App() {
     setBusy(false)
   }
 
+  // Pastille sur l'icône et titre : nombre de messages non lus
+  const unreadTotal = data.contacts.reduce((n, c) => n + (c.unread || 0), 0)
+  useEffect(() => {
+    if (phase !== 'app') return
+    document.title = unreadTotal > 0 ? `(${unreadTotal}) Cercle` : 'Cercle'
+    setBadge(unreadTotal)
+  }, [phase, unreadTotal])
+
   // ---------- Réception ----------
   const poll = useCallback(async () => {
     const { identity } = sess.current
@@ -224,12 +234,14 @@ export default function App() {
       const touched = new Set()
       let cdirty = false
       const me = identity.pk
+      let newIn = 0
       const who = (pk) => contacts.find((x) => !x.group && x.pk === pk)?.name || 'Inconnu ' + mailboxId(pk).slice(0, 4)
       const addIn = (cid, msg) => {
         const list = msgs[cid] || []
         if (list.some((x) => x.id === msg.id)) return
         msgs[cid] = [...list, msg]
         touched.add(cid)
+        if (msg.dir === 'in' && (document.hidden || viewRef.current.cid !== cid)) newIn++
         if (msg.dir !== 'sys' && viewRef.current.cid !== cid) {
           contacts = contacts.map((x) => (x.id === cid ? { ...x, unread: (x.unread || 0) + 1 } : x))
           cdirty = true
@@ -300,6 +312,7 @@ export default function App() {
         if (cdirty) await saveContacts(contacts)
         setD({ contacts, msgs })
         await ack(id, identity.token, rows.map((r) => r.id)) // suppression côté serveur seulement après sauvegarde locale
+        if (newIn > 0) notifyNew(newIn)
       }
     } catch {
       /* hors ligne ou relais indisponible : on réessaie au prochain cycle */
@@ -432,7 +445,13 @@ export default function App() {
   }
 
   // ---------- Rendu ----------
-  if (phase === 'boot') return <div className="center muted">…</div>
+  if (phase === 'boot')
+    return (
+      <div className="boot">
+        <div className="spin" />
+        <div className="boot-t">Cercle</div>
+      </div>
+    )
   if (phase === 'wiping') return <div className="center muted">Effacement…</div>
 
   if (phase === 'setup')
@@ -845,6 +864,23 @@ function MyCode({ code }) {
   )
 }
 
+function NotifSetting() {
+  const [st, setSt] = useState(notifState())
+  return (
+    <div>
+      {st === 'granted' && <p className="small muted">Activées : « Nouveau message » s'affiche sans jamais montrer le contenu ni l'expéditeur.</p>}
+      {st === 'denied' && <p className="small warn">Bloquées. Autorisez-les dans Réglages iPhone, Notifications, Cercle.</p>}
+      {st === 'unsupported' && (
+        <p className="small warn">Non disponibles ici. Sur iPhone, ajoutez d'abord Cercle à l'écran d'accueil et ouvrez-le depuis l'icône.</p>
+      )}
+      {st === 'default' && <button onClick={async () => setSt(await askNotif())}>Activer les notifications</button>}
+      <p className="small muted">
+        Elles n'arrivent que lorsque Cercle est ouvert ou récemment en arrière-plan : une fois l'application fermée, iPhone ne la laisse plus vérifier les messages.
+      </p>
+    </div>
+  )
+}
+
 function Settings({ meta, onChange, onLock }) {
   return (
     <div className="pad">
@@ -863,6 +899,8 @@ function Settings({ meta, onChange, onLock }) {
         <option value={20}>20 essais</option>
         <option value={0}>désactivé</option>
       </select>
+      <label>Notifications</label>
+      <NotifSetting />
       <button className="primary" onClick={onLock}>Verrouiller maintenant</button>
       <p className="small muted">
         Les messages en attente sur le relais sont chiffrés, supprimés dès réception et expirent au bout de 7 jours.

@@ -14,7 +14,13 @@
     <title>Cercle</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="boot"><div class="spin"></div><div class="boot-t">Cercle</div></div></div>
+    <style>
+      .boot{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0f1115;color:#e8eaf0;font-family:-apple-system,system-ui,sans-serif}
+      .boot-t{font-size:20px;font-weight:600;letter-spacing:.5px}
+      .spin{width:34px;height:34px;border:3px solid #263044;border-top-color:#5b8cff;border-radius:50%;animation:bs .8s linear infinite}
+      @keyframes bs{to{transform:rotate(360deg)}}
+    </style>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

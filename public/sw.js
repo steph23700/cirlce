@@ -28,3 +28,13 @@ self.addEventListener('fetch', (e) => {
       .catch(() => caches.match(req).then((r) => r || caches.match('/')))
   )
 })
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close()
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      const c = list.find((x) => 'focus' in x)
+      return c ? c.focus() : self.clients.openWindow('/')
+    })
+  )
+})
