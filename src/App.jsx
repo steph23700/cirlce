@@ -65,6 +65,7 @@ export default function App() {
   const [view, setView] = useState({ name: 'list' }) // list | chat | add | me | settings
   const [meta, setMeta] = useState(null)
   const [viewer, setViewer] = useState(null) // média ouvert en plein écran
+  const [welcome, setWelcome] = useState(true) // page d'accueil : uniquement à l'ouverture de l'application
   const [passMode, setPassMode] = useState(false) // true : saisie de la phrase au lieu du code à 6 chiffres
   const viewerUrl = useRef(null)
 
@@ -283,7 +284,7 @@ export default function App() {
   const unreadTotal = data.contacts.reduce((n, c) => n + (c.unread || 0), 0)
   useEffect(() => {
     if (phase !== 'app') return
-    document.title = unreadTotal > 0 ? `(${unreadTotal}) Cercle` : 'Cercle'
+    document.title = unreadTotal > 0 ? `(${unreadTotal}) Circle Talk` : 'Circle Talk'
     setBadge(unreadTotal)
   }, [phase, unreadTotal])
 
@@ -589,15 +590,25 @@ export default function App() {
     return (
       <div className="boot">
         <div className="spin" />
-        <div className="boot-t">Cercle</div>
+        <div className="boot-t">Circle Talk</div>
       </div>
     )
   if (phase === 'wiping') return <div className="center muted">Effacement…</div>
 
+  if ((phase === 'setup' || phase === 'locked') && welcome)
+    return (
+      <div className="welcome">
+        <img className="logo" src="/icon.svg" alt="" width="120" height="120" />
+        <h1>Circle Talk</h1>
+        <p className="muted">Messagerie privée chiffrée</p>
+        <button className="primary enter" onClick={() => setWelcome(false)}>Enter</button>
+      </div>
+    )
+
   if (phase === 'setup')
     return (
       <div className="screen auth">
-        <h1>Cercle</h1>
+        <h1>Circle Talk</h1>
         <p className="muted">
           Messagerie privée chiffrée de bout en bout. Tout est stocké chiffré sur cet appareil, jamais sur un
           serveur.
@@ -614,9 +625,9 @@ export default function App() {
           <div className="explain">
             <b>Phrase secrète et code à 6 chiffres</b>
             <ul>
-              <li>La phrase secrète verrouille Cercle et chiffre vos messages, contacts et groupes sur ce téléphone.</li>
+              <li>La phrase secrète verrouille Circle Talk et chiffre vos messages, contacts et groupes sur ce téléphone.</li>
               <li>Elle n'est jamais envoyée ni enregistrée : personne ne peut la récupérer, pas même nous. Si vous l'oubliez, l'historique est perdu. Choisissez plusieurs mots faciles à retenir.</li>
-              <li>Le code à 6 chiffres (facultatif) sert à rouvrir Cercle rapidement, à la place de la phrase. Il protège moins bien : gardez-le pour l'usage courant.</li>
+              <li>Le code à 6 chiffres (facultatif) sert à rouvrir Circle Talk rapidement, à la place de la phrase. Il protège moins bien : gardez-le pour l'usage courant.</li>
               <li>Après {PIN_MAX_TRIES} codes faux, le code est désactivé et la phrase secrète est demandée. Après 10 phrases fausses, tout est effacé.</li>
               <li>Vous pourrez activer, changer ou retirer le code plus tard dans Réglages.</li>
             </ul>
@@ -632,7 +643,7 @@ export default function App() {
   if (phase === 'locked')
     return (
       <div className="screen auth">
-        <h1>Cercle</h1>
+        <h1>Circle Talk</h1>
         {meta?.pin && !passMode ? (
           <div>
             <input
@@ -692,7 +703,7 @@ export default function App() {
 
   const header = (title, back) => (
     <header>
-      {back ? <button className="icon" onClick={() => go({ name: 'list' })}>‹</button> : <span className="title">Cercle</span>}
+      {back ? <button className="icon" onClick={() => go({ name: 'list' })}>‹</button> : <span className="title">Circle Talk</span>}
       {back && <span className="title">{title}</span>}
       <PanicButton onTrigger={doPanic} />
     </header>
@@ -1211,7 +1222,7 @@ function MyCode({ code }) {
   return (
     <div className="pad">
       <p className="muted">Faites scanner ce QR code par votre contact, ou envoyez-lui le code ci-dessous. Il est public, sans danger à partager.</p>
-      {qr && <img className="qr" src={qr} alt="QR code de votre identité Cercle" />}
+      {qr && <img className="qr" src={qr} alt="QR code de votre identité Circle Talk" />}
       <code className="code">{code}</code>
       <div className="row gap">
         <button
@@ -1237,13 +1248,13 @@ function NotifSetting() {
   return (
     <div>
       {st === 'granted' && <p className="small muted">Activées : « Nouveau message » s'affiche sans jamais montrer le contenu ni l'expéditeur.</p>}
-      {st === 'denied' && <p className="small warn">Bloquées. Autorisez-les dans Réglages iPhone, Notifications, Cercle.</p>}
+      {st === 'denied' && <p className="small warn">Bloquées. Autorisez-les dans Réglages iPhone, Notifications, Circle Talk.</p>}
       {st === 'unsupported' && (
-        <p className="small warn">Non disponibles ici. Sur iPhone, ajoutez d'abord Cercle à l'écran d'accueil et ouvrez-le depuis l'icône.</p>
+        <p className="small warn">Non disponibles ici. Sur iPhone, ajoutez d'abord Circle Talk à l'écran d'accueil et ouvrez-le depuis l'icône.</p>
       )}
       {st === 'default' && <button onClick={async () => setSt(await askNotif())}>Activer les notifications</button>}
       <p className="small muted">
-        Elles n'arrivent que lorsque Cercle est ouvert ou récemment en arrière-plan : une fois l'application fermée, iPhone ne la laisse plus vérifier les messages.
+        Elles n'arrivent que lorsque Circle Talk est ouvert ou récemment en arrière-plan : une fois l'application fermée, iPhone ne la laisse plus vérifier les messages.
       </p>
     </div>
   )

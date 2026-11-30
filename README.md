@@ -1,4 +1,4 @@
-# Cercle — messagerie privée chiffrée (PWA)
+# Circle Talk (Cercle) — messagerie privée chiffrée (PWA)
 
 - Chiffrement de bout en bout (libsodium : X25519 + XSalsa20-Poly1305, enveloppe « sealed box »).
 - Historique stocké **uniquement sur le téléphone**, chiffré (Argon2id + secretbox), déverrouillé par phrase secrète.

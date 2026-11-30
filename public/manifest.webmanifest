@@ -1,6 +1,6 @@
 {
-  "name": "Cercle",
-  "short_name": "Cercle",
+  "name": "Circle Talk",
+  "short_name": "Circle Talk",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

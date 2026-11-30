@@ -23,8 +23,8 @@ export async function notifyNew(n) {
   }
   try {
     const reg = await navigator.serviceWorker?.getRegistration()
-    if (reg) await reg.showNotification('Cercle', opts)
-    else new Notification('Cercle', opts)
+    if (reg) await reg.showNotification('Circle Talk', opts)
+    else new Notification('Circle Talk', opts)
   } catch {}
 }
 
