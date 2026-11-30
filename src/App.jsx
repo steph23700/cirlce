@@ -692,11 +692,13 @@ export default function App() {
   // phase === 'app'
   const { contacts, msgs } = data
   const identity = sess.current.identity
-  const sorted = [...contacts].sort((a, b) => {
+  const sorted = contacts
+    .filter((c) => c.group || (c.unread || 0) > 0 || (msgs[c.id] || []).length > 0)
+    .sort((a, b) => {
     const la = (msgs[a.id] || []).slice(-1)[0]?.t || a.addedAt
     const lb = (msgs[b.id] || []).slice(-1)[0]?.t || b.addedAt
     return lb - la
-  })
+    })
 
   const nameOf = (pk) =>
     pk === identity.pk ? 'Vous' : contacts.find((x) => !x.group && x.pk === pk)?.name || 'Inconnu ' + mailboxId(pk).slice(0, 4)
@@ -751,6 +753,27 @@ export default function App() {
       </>
     )
   }
+
+  if (view.name === 'newchat')
+    return (
+      <div className="screen">
+        {header('Nouvelle conversation', true)}
+        <ul className="list">
+          <li onClick={() => go({ name: 'newgroup' })}><b>👥 Nouveau groupe</b></li>
+          <li onClick={() => go({ name: 'add' })}><b>＋ Ajouter un contact</b></li>
+          {contacts.filter((c) => !c.group).length === 0 && (
+            <li className="muted pad">Aucun contact. Échangez vos codes via « Mon code » puis « Ajouter un contact ».</li>
+          )}
+          {[...contacts.filter((c) => !c.group)]
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .map((c) => (
+              <li key={c.id} onClick={() => go({ name: 'chat', cid: c.id })}>
+                <b>{c.name}</b>
+              </li>
+            ))}
+        </ul>
+      </div>
+    )
 
   if (view.name === 'newgroup')
     return (
@@ -808,15 +831,14 @@ export default function App() {
     <div className="screen">
       {header()}
       <div className="toolbar">
-        <button onClick={() => go({ name: 'add' })}>＋ Contact</button>
-        <button onClick={() => go({ name: 'newgroup' })}>＋ Groupe</button>
+        <button className="primary" onClick={() => go({ name: 'newchat' })}>✎ Nouvelle conversation</button>
         <button onClick={() => go({ name: 'me' })}>Mon code</button>
         <button onClick={() => go({ name: 'settings' })}>Réglages</button>
         <button onClick={lock}>🔒</button>
       </div>
       {!relayConfigured && <p className="warn pad">Relais non configuré : l'envoi est désactivé.</p>}
       <ul className="list">
-        {sorted.length === 0 && <li className="muted pad">Aucun contact. Échangez vos codes via « Mon code » puis « ＋ Contact ».</li>}
+        {sorted.length === 0 && <li className="muted pad">Aucune conversation. Appuyez sur « ✎ Nouvelle conversation » pour écrire à un contact ou créer un groupe.</li>}
         {sorted.map((c) => {
           const last = (msgs[c.id] || []).slice(-1)[0]
           return (
