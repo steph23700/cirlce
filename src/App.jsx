@@ -304,6 +304,8 @@ export default function App() {
       let cdirty = false
       const me = identity.pk
       let newIn = 0
+      // Expéditeur autorisé = contact enregistré (code ou QR). Sinon le message est ignoré et supprimé du relais.
+      const isKnown = (pk) => contacts.some((x) => !x.group && !x.unknown && x.pk === pk)
       const who = (pk) => contacts.find((x) => !x.group && x.pk === pk)?.name || 'Inconnu ' + mailboxId(pk).slice(0, 4)
       const addIn = (cid, msg) => {
         const list = msgs[cid] || []
@@ -328,6 +330,7 @@ export default function App() {
             const members = [...new Set(m.gm)]
             const g = contacts.find((x) => x.group && x.id === m.g)
             if (!g) {
+              if (!isKnown(m.senderPk)) continue
               if (m.o !== m.senderPk || !members.includes(me) || !members.includes(m.senderPk)) continue
               contacts = [
                 ...contacts,
@@ -373,12 +376,8 @@ export default function App() {
             addIn(g.id, { ...item, from: m.senderPk })
             continue
           }
-          const cid = mailboxId(m.senderPk)
-          if (!contacts.some((x) => x.id === cid)) {
-            contacts = [...contacts, { id: cid, pk: m.senderPk, name: 'Inconnu ' + cid.slice(0, 4), unread: 0, addedAt: Date.now(), unknown: true }]
-            cdirty = true
-          }
-          addIn(cid, item)
+          if (!isKnown(m.senderPk)) continue
+          addIn(mailboxId(m.senderPk), item)
         } catch {
           /* message illisible ou forgé : ignoré puis supprimé du relais */
         }
@@ -515,7 +514,15 @@ export default function App() {
     if (pk === sess.current.identity.pk) throw new Error("C'est votre propre code.")
     const id = mailboxId(pk)
     const exists = dataRef.current.contacts.find((c) => c.id === id)
-    if (exists) return exists
+    if (exists && !exists.unknown) return exists
+    if (exists) {
+      // ancien expéditeur inconnu : devient un vrai contact
+      const c = { ...exists, name: name.trim() || exists.name.replace(/^Inconnu/, 'Contact'), unknown: false }
+      const contacts = dataRef.current.contacts.map((x) => (x.id === id ? c : x))
+      setD({ ...dataRef.current, contacts })
+      await saveContacts(contacts)
+      return c
+    }
     const c = { id, pk, name: name.trim() || 'Contact ' + id.slice(0, 4), unread: 0, addedAt: Date.now() }
     const contacts = [...dataRef.current.contacts, c]
     setD({ ...dataRef.current, contacts })
