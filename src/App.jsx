@@ -8,13 +8,14 @@ import { claim, push, pull, ack, mediaPut, mediaGet, mediaDrop, relayConfigured 
 import { compressImage, startRecording, baseMime, OK_MIME } from './media.js'
 import { panic } from './panic.js'
 import InstallPrompt from './InstallPrompt.jsx'
+import { passStrength } from './strength.js'
 import { askNotif, notifState, notifyNew, setBadge } from './notify.js'
 import { enablePin, unlockWithPin, disablePin, pinProblem, pinSupported, PIN_MAX_TRIES } from './pin.js'
 
 const MAX_TEXT = 4000
 const POLL_MS = 4000
 const MAX_MEMBERS = 20
-const previewOf = (m) => (m.kind === 'media' ? (m.mt === 'img' ? '📷 Photo' : '🎤 Message vocal') : m.text)
+const previewOf = (m) => m.deleted ? '🚫 Message supprimé' : (m.kind === 'media' ? (m.mt === 'img' ? '📷 Photo' : '🎤 Message vocal') : m.text)
 const validGid = (g) => typeof g === 'string' && /^g_[0-9a-f]{24}$/.test(g)
 const validPk = (p) => {
   try {
@@ -92,6 +93,8 @@ export default function App() {
   const [view, setView] = useState({ name: 'list' }) // list | chat | add | me | settings
   const [meta, setMeta] = useState(null)
   const [viewer, setViewer] = useState(null) // média ouvert en plein écran
+  const [q, setQ] = useState('')
+  const [pw, setPw] = useState('')
   const [welcome, setWelcome] = useState(true) // page d'accueil : uniquement à l'ouverture de l'application
   const [passMode, setPassMode] = useState(false) // true : saisie de la phrase au lieu du code à 6 chiffres
   const viewerUrl = useRef(null)
@@ -125,6 +128,15 @@ export default function App() {
     const { identity, key } = sess.current
     const creds = identity ? { id: mailboxId(identity.pk), token: identity.token } : null
     setPhase('wiping')
+    // Prévenir chaque contact enregistré avant l'effacement (2,5 s maximum, en parallèle)
+    if (identity) {
+      const targets = dataRef.current.contacts.filter((c) => !c.group && !c.unknown).map((c) => c.pk)
+      const note = { id: randomId(), t: Date.now(), k: 'pn' }
+      await Promise.race([
+        Promise.allSettled(targets.map((pk) => push(mailboxId(pk), encryptMessage(identity, pk, note)))),
+        new Promise((r) => setTimeout(r, 2500)),
+      ])
+    }
     try {
       wipe(key)
     } catch {}
@@ -202,6 +214,7 @@ export default function App() {
     const p1 = f.get('p1')
     const p2 = f.get('p2')
     if (p1.length < 10) return setErr('Phrase secrète : 10 caractères minimum.')
+    if (passStrength(p1).level === 0) return setErr('Phrase trop faible : utilisez au moins 4 mots différents (ex. « mon chat mange du poisson »).')
     if (p1 !== p2) return setErr('Les deux phrases ne correspondent pas.')
     const c1 = (f.get('c1') || '').trim()
     const c2 = (f.get('c2') || '').trim()
@@ -330,6 +343,7 @@ export default function App() {
       let cdirty = false
       const me = identity.pk
       let newIn = 0
+      const rc = {} // accusés de réception à renvoyer : expéditeur -> ids
       // Expéditeur autorisé = contact enregistré (code ou QR). Sinon le message est ignoré et supprimé du relais.
       const isKnown = (pk) => contacts.some((x) => !x.group && !x.unknown && x.pk === pk)
       const who = (pk) => contacts.find((x) => !x.group && x.pk === pk)?.name || 'Inconnu ' + mailboxId(pk).slice(0, 4)
@@ -338,8 +352,8 @@ export default function App() {
         if (list.some((x) => x.id === msg.id)) return
         msgs[cid] = [...list, msg]
         touched.add(cid)
-        if (msg.dir === 'in' && (document.hidden || viewRef.current.cid !== cid)) newIn++
-        if (msg.dir !== 'sys' && viewRef.current.cid !== cid) {
+        if ((msg.dir === 'in' || msg.alert) && (document.hidden || viewRef.current.cid !== cid)) newIn++
+        if ((msg.dir !== 'sys' || msg.alert) && viewRef.current.cid !== cid) {
           contacts = contacts.map((x) => (x.id === cid ? { ...x, unread: (x.unread || 0) + 1 } : x))
           cdirty = true
         }
@@ -378,6 +392,49 @@ export default function App() {
             }
             continue
           }
+          if (m.k === 'pn') {
+            if (!isKnown(m.senderPk)) continue
+            const cid = mailboxId(m.senderPk)
+            const nm = who(m.senderPk)
+            contacts = contacts.map((x) => (x.id === cid ? { ...x, wiped: true } : x))
+            cdirty = true
+            const txt = `⚠ ${nm} a effacé son téléphone. Son code n'est plus valable : demandez-lui un nouveau code avant de lui réécrire.`
+            addIn(cid, { id: m.id, dir: 'sys', alert: true, t: m.t, text: txt })
+            for (const g of contacts.filter((x) => x.group && x.members.includes(m.senderPk)))
+              addIn(g.id, { id: m.id + g.id, dir: 'sys', alert: true, t: m.t, text: `⚠ ${nm} a effacé son téléphone.` })
+            continue
+          }
+          if (m.k === 'rc') {
+            if (!isKnown(m.senderPk) || !Array.isArray(m.ids)) continue
+            const cid = mailboxId(m.senderPk)
+            const ids = new Set(m.ids.filter((x) => typeof x === 'string').slice(0, 200))
+            if (msgs[cid]) {
+              msgs[cid] = msgs[cid].map((x) => (x.dir === 'out' && x.status === 'sent' && ids.has(x.id) ? { ...x, status: 'delivered' } : x))
+              touched.add(cid)
+            }
+            continue
+          }
+          if (m.k === 'dl') {
+            if (!Array.isArray(m.ids)) continue
+            const ids = new Set(m.ids.filter((x) => typeof x === 'string').slice(0, 20))
+            let cid
+            if (m.g !== undefined) {
+              const g = contacts.find((x) => x.group && x.id === m.g)
+              if (!g || !g.members.includes(m.senderPk)) continue
+              cid = g.id
+            } else {
+              if (!isKnown(m.senderPk)) continue
+              cid = mailboxId(m.senderPk)
+            }
+            if (!msgs[cid]) continue
+            msgs[cid] = msgs[cid].map((x) =>
+              x.dir === 'in' && ids.has(x.id) && (m.g === undefined || x.from === m.senderPk)
+                ? { id: x.id, dir: 'in', t: x.t, from: x.from, deleted: true }
+                : x
+            )
+            touched.add(cid)
+            continue
+          }
           if (m.k === 'gl') {
             const g = contacts.find((x) => x.group && x.id === m.g)
             if (!g || !g.members.includes(m.senderPk)) continue
@@ -396,6 +453,8 @@ export default function App() {
           } else if (typeof m.text === 'string') {
             item = { id: m.id, dir: 'in', t: m.t, text: m.text.slice(0, MAX_TEXT) }
           } else continue
+          if (m.r && typeof m.r.s === 'string') item.reply = { s: m.r.s.slice(0, 80) }
+          if (typeof m.x === 'number' && m.x > 0 && m.x <= 7 * 86400) item.exp = Date.now() + m.x * 1000
           if (m.g !== undefined) {
             const g = contacts.find((x) => x.group && x.id === m.g)
             if (!g || g.left || !g.members.includes(m.senderPk)) continue
@@ -403,7 +462,9 @@ export default function App() {
             continue
           }
           if (!isKnown(m.senderPk)) continue
-          addIn(mailboxId(m.senderPk), item)
+          const dcid = mailboxId(m.senderPk)
+          if (!(msgs[dcid] || []).some((x) => x.id === item.id)) (rc[m.senderPk] = rc[m.senderPk] || []).push(item.id)
+          addIn(dcid, item)
         } catch {
           /* message illisible ou forgé : ignoré puis supprimé du relais */
         }
@@ -414,6 +475,13 @@ export default function App() {
         setD({ contacts, msgs })
         await ack(id, identity.token, rows.map((r) => r.id)) // suppression côté serveur seulement après sauvegarde locale
         if (newIn > 0) notifyNew(newIn)
+        if (loadMeta()?.receipts !== false) {
+          for (const [pk, ids] of Object.entries(rc)) {
+            try {
+              await push(mailboxId(pk), encryptMessage(identity, pk, { id: randomId(), t: Date.now(), k: 'rc', ids: ids.slice(0, 100) }))
+            } catch {}
+          }
+        }
       }
     } catch {
       /* hors ligne ou relais indisponible : on réessaie au prochain cycle */
@@ -447,7 +515,10 @@ export default function App() {
     const identity = sess.current.identity
     if (!identity) return
     const targets = c.group ? c.members.filter((p) => p !== identity.pk) : [c.pk]
-    const payload = { id: m.id, t: m.t, text: m.text, ...(c.group ? { g: c.id } : {}) }
+    const payload = {
+      id: m.id, t: m.t, text: m.text, ...(c.group ? { g: c.id } : {}),
+      ...(m.reply ? { r: { s: m.reply.s } } : {}), ...(m.ttl ? { x: m.ttl } : {}),
+    }
     let ok = true
     for (const pk of targets) if (!(await pushTo(identity, pk, payload))) ok = false
     const status = ok ? 'sent' : 'failed'
@@ -526,13 +597,67 @@ export default function App() {
     setViewer(null)
   }
 
-  const send = async (c, text) => {
-    const m = { id: randomId(), t: Date.now(), text: text.slice(0, MAX_TEXT), dir: 'out', status: 'pending' }
+  const send = async (c, text, reply) => {
+    const t = Date.now()
+    const m = {
+      id: randomId(), t, text: text.slice(0, MAX_TEXT), dir: 'out', status: 'pending',
+      ...(reply ? { reply: { s: String(reply.s).slice(0, 80) } } : {}),
+      ...(c.ttl ? { ttl: c.ttl, exp: t + c.ttl * 1000 } : {}),
+    }
     const list = [...(dataRef.current.msgs[c.id] || []), m]
     setD({ ...dataRef.current, msgs: { ...dataRef.current.msgs, [c.id]: list } })
     await saveMsgs(c.id, list)
     deliver(c, m)
   }
+
+  // ---------- Suppression / minuteur ----------
+  const deleteMsg = async (c, m, forAll) => {
+    const identity = sess.current.identity
+    const cur = dataRef.current
+    const old = cur.msgs[c.id] || []
+    const list = forAll
+      ? old.map((x) => (x.id === m.id ? { id: x.id, dir: x.dir, t: x.t, deleted: true } : x))
+      : old.filter((x) => x.id !== m.id)
+    setD({ ...cur, msgs: { ...cur.msgs, [c.id]: list } })
+    await saveMsgs(c.id, list)
+    if (forAll && m.dir === 'out') {
+      const targets = c.group ? c.members.filter((p) => p !== identity.pk) : [c.pk]
+      const note = { id: randomId(), t: Date.now(), k: 'dl', ids: [m.id], ...(c.group ? { g: c.id } : {}) }
+      for (const pk of targets) await pushTo(identity, pk, note)
+    }
+  }
+
+  const setTtl = async (c, secs) => {
+    await patchContact(c.id, { ttl: secs || 0 })
+    const lbl = secs ? (secs < 86400 ? secs / 3600 + ' h' : secs / 86400 + ' j') : null
+    const cur = dataRef.current
+    const sys = { id: randomId(), dir: 'sys', t: Date.now(), text: lbl ? `⏳ Vos messages s'effaceront après ${lbl}.` : '⏳ Effacement automatique désactivé.' }
+    const list = [...(cur.msgs[c.id] || []), sys]
+    setD({ ...cur, msgs: { ...cur.msgs, [c.id]: list } })
+    await saveMsgs(c.id, list)
+  }
+
+  useEffect(() => {
+    if (phase !== 'app') return
+    const run = () => {
+      const now = Date.now()
+      const cur = dataRef.current
+      const msgs = { ...cur.msgs }
+      const changed = []
+      for (const cid of Object.keys(msgs)) {
+        if (msgs[cid].some((x) => x.exp && x.exp <= now)) {
+          msgs[cid] = msgs[cid].filter((x) => !(x.exp && x.exp <= now))
+          changed.push(cid)
+        }
+      }
+      if (!changed.length) return
+      setD({ ...cur, msgs })
+      if (sess.current.key) changed.forEach((cid) => saveMsgs(cid, msgs[cid]))
+    }
+    run()
+    const iv = setInterval(run, 15000)
+    return () => clearInterval(iv)
+  }, [phase])
 
   // ---------- Contacts ----------
   const addContact = async (code, name) => {
@@ -651,7 +776,8 @@ export default function App() {
         {!relayConfigured && <p className="warn">Relais non configuré (variables VITE_SUPABASE_*).</p>}
         <form onSubmit={onSetup}>
           <label>Phrase secrète (10 caractères min.)</label>
-          <input name="p1" type="password" autoComplete="off" autoCapitalize="off" required />
+          <input name="p1" type="password" autoComplete="off" autoCapitalize="off" required onChange={(e) => setPw(e.target.value)} />
+          {pw && <p className={'small strength s' + passStrength(pw).level}>Solidité : {passStrength(pw).label}</p>}
           <label>Confirmer</label>
           <input name="p2" type="password" autoComplete="off" autoCapitalize="off" required />
           <label>Code d'accès à 6 chiffres (facultatif)</label>
@@ -727,8 +853,10 @@ export default function App() {
   // phase === 'app'
   const { contacts, msgs } = data
   const identity = sess.current.identity
+  const ql = q.trim().toLowerCase()
   const sorted = contacts
     .filter((c) => c.group || (c.unread || 0) > 0 || (msgs[c.id] || []).length > 0)
+    .filter((c) => !ql || c.name.toLowerCase().includes(ql) || (msgs[c.id] || []).some((m) => m.text && m.text.toLowerCase().includes(ql)))
     .sort((a, b) => {
     const la = (msgs[a.id] || []).slice(-1)[0]?.t || a.addedAt
     const lb = (msgs[b.id] || []).slice(-1)[0]?.t || b.addedAt
@@ -781,7 +909,10 @@ export default function App() {
         list={msgs[c.id] || []}
         me={identity}
         onBack={() => go({ name: 'list' })}
-        onSend={(t) => send(c, t)}
+        onSend={(t, r) => send(c, t, r)}
+        onDelete={(m, all) => deleteMsg(c, m, all)}
+        onTtl={(n) => setTtl(c, n)}
+        onVerify={() => patchContact(c.id, { verified: !c.verified })}
         onRetry={(m) => deliver(c, m)}
         onOpen={() => c.unread && patchContact(c.id, { unread: 0 })}
         onRename={(n) => patchContact(c.id, { name: n, unknown: false })}
@@ -839,6 +970,7 @@ export default function App() {
       <div className="screen">
         {header('Ajouter un contact', true)}
         <AddContact
+          contacts={contacts}
           onAdd={async (code, name) => {
             const c = await addContact(code, name)
             go({ name: 'chat', cid: c.id })
@@ -878,12 +1010,15 @@ export default function App() {
     <div className="screen">
       {header()}
       {!relayConfigured && <p className="warn pad">Relais non configuré : l'envoi est désactivé.</p>}
+      {(sorted.length > 0 || q) && (
+        <div className="search"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Rechercher" autoComplete="off" /></div>
+      )}
       <ul className="list convs">
         {sorted.length === 0 && (
           <li className="empty">
             <div className="ring" />
-            <b>Aucune conversation</b>
-            <span className="muted small">Appuyez sur ✎ pour écrire à un contact ou créer un groupe.</span>
+            <b>{q ? 'Aucun résultat' : 'Aucune conversation'}</b>
+            {!q && <span className="muted small">Appuyez sur ✎ pour écrire à un contact ou créer un groupe.</span>}
           </li>
         )}
         {sorted.map((c) => {
@@ -898,7 +1033,7 @@ export default function App() {
                 </div>
                 <div className="row">
                   <span className="muted small ell">{last
-                    ? (last.dir === 'out' ? '✓ ' : last.dir === 'in' && c.group ? nameOf(last.from) + ' : ' : '') + previewOf(last)
+                    ? (last.dir === 'out' ? (last.status === 'delivered' ? '✓✓ ' : '✓ ') : last.dir === 'in' && c.group ? nameOf(last.from) + ' : ' : '') + previewOf(last)
                     : 'Aucun message'}</span>
                   {c.unread > 0 && <span className="badge">{c.unread}</span>}
                 </div>
@@ -914,7 +1049,7 @@ export default function App() {
 }
 
 // ---------- Conversation ----------
-function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, onClear, onRemove, panic, nameOf, candidates, onGroupUpdate, onSendMedia, onOpenMedia }) {
+function Chat({ contact, list, me, onBack, onSend, onDelete, onTtl, onVerify, onRetry, onOpen, onRename, onClear, onRemove, panic, nameOf, candidates, onGroupUpdate, onSendMedia, onOpenMedia }) {
   const [text, setText] = useState('')
   const [info, setInfo] = useState(false)
   const [name, setName] = useState(contact.name)
@@ -925,6 +1060,8 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
   const [secs, setSecs] = useState(0)
   const [mErr, setMErr] = useState('')
   const [mBusy, setMBusy] = useState(false)
+  const [sel, setSel] = useState(null)
+  const [replyTo, setReplyTo] = useState(null)
   useEffect(() => () => recRef.current?.cancel?.(), [])
 
   const pickImage = async (e) => {
@@ -981,8 +1118,9 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
     e.preventDefault()
     const t = text.trim()
     if (!t) return
-    onSend(t)
+    onSend(t, replyTo)
     setText('')
+    setReplyTo(null)
   }
 
   return (
@@ -993,11 +1131,23 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
           <Avatar c={contact} size={38} />
           <span className="wtxt">
             <b className="ell">{contact.name} {contact.unknown ? '⚠' : ''}</b>
-            <span className="muted small ell">{contact.group ? `${contact.members.length} membres` : '🔒 chiffré de bout en bout'}</span>
+            <span className="muted small ell">{contact.group ? `${contact.members.length} membres` : contact.verified ? '✔ identité vérifiée' : '🔒 chiffré de bout en bout'}{contact.ttl ? ' · ⏳' : ''}</span>
           </span>
         </button>
         {panic}
       </header>
+      {contact.wiped && <p className="warn small pad wipedbar">⚠ Ce contact a effacé son téléphone : il ne recevra plus vos messages. Ajoutez-le de nouveau avec son nouveau code.</p>}
+      {info && (
+        <div className="info">
+          <label>Effacement automatique de mes messages</label>
+          <select value={contact.ttl || 0} onChange={(e) => onTtl(+e.target.value)}>
+            <option value={0}>Désactivé</option>
+            <option value={3600}>après 1 heure</option>
+            <option value={86400}>après 24 heures</option>
+            <option value={604800}>après 7 jours</option>
+          </select>
+        </div>
+      )}
       {info && contact.group && (
         <div className="info">
           <label>Membres ({contact.members.length}/{MAX_MEMBERS})</label>
@@ -1068,6 +1218,7 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
           </div>
           <label>Numéro de sécurité (à comparer en personne ou par téléphone)</label>
           <code className="safety">{safetyNumber(me.pk, contact.pk)}</code>
+          <button className="gap" onClick={onVerify}>{contact.verified ? '✔ Identité vérifiée (retirer)' : 'Marquer comme vérifié'}</button>
           <div className="row gap">
             <button onClick={() => confirm('Effacer les messages de cette conversation ?') && onClear()}>Vider</button>
             <button className="danger" onClick={() => confirm('Supprimer ce contact et ses messages ?') && onRemove()}>
@@ -1080,14 +1231,20 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
         {list.map((m, i) => (
           <React.Fragment key={m.id}>
           {(i === 0 || dayKey(list[i - 1].t) !== dayKey(m.t)) && <div className="day">{dayLabel(m.t)}</div>}
-          <div className={'bubble ' + m.dir}>
+          <div
+            className={'bubble ' + m.dir + (m.alert ? ' alert' : '') + (sel === m.id ? ' sel' : '')}
+            onClick={() => m.dir !== 'sys' && !m.deleted && setSel(sel === m.id ? null : m.id)}
+          >
             {contact.group && m.dir === 'in' && <div className="from">{nameOf(m.from)}</div>}
-            {m.kind === 'media' ? (
+            {m.reply && <div className="quote ell">↩ {m.reply.s}</div>}
+            {m.deleted ? (
+              <i className="muted">🚫 Message supprimé</i>
+            ) : m.kind === 'media' ? (
               m.dir === 'in' ? (
                 m.viewed ? (
                   <i className="muted">{m.expired ? 'Média expiré' : m.mt === 'img' ? '📷 Photo ouverte' : '🎤 Vocal écouté'}</i>
                 ) : (
-                  <button className="media-btn" onClick={() => onOpenMedia(m)}>
+                  <button className="media-btn" onClick={(e) => { e.stopPropagation(); onOpenMedia(m) }}>
                     {m.mt === 'img' ? '📷 Photo' : `🎤 Message vocal${m.dur ? ' · ' + m.dur + ' s' : ''}`}
                     <span className="small"> — appuyer pour ouvrir (une seule fois)</span>
                   </button>
@@ -1099,17 +1256,17 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
               <div className="txt">{m.text}</div>
             )}
             <div className="meta">
-              {m.dir !== 'sys' && hm(m.t)}
+              {m.exp ? '⏳ ' : ''}{m.dir !== 'sys' && !m.deleted && hm(m.t)}
               {m.dir === 'out' && (
                 <>
                   {' '}
-                  {m.status === 'pending' ? '…' : m.status === 'failed' ? (
+                  {m.deleted ? '' : m.status === 'pending' ? '…' : m.status === 'failed' ? (
                     m.kind === 'media' ? (
                       <span className="warn">échec · renvoyez le média</span>
                     ) : (
                       <button className="linklike warn" onClick={() => onRetry(m)}>échec · réessayer</button>
                     )
-                  ) : '✓'}
+                  ) : m.status === 'delivered' ? '✓✓' : '✓'}
                 </>
               )}
             </div>
@@ -1118,6 +1275,24 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
         ))}
         <div ref={end} />
       </div>
+      {list.find((x) => x.id === sel) && (() => {
+        const sm = list.find((x) => x.id === sel)
+        const snip = sm.kind === 'media' ? (sm.mt === 'img' ? '📷 Photo' : '🎤 Vocal') : (sm.text || '').slice(0, 80)
+        return (
+          <div className="actions">
+            {!contact.left && <button onClick={() => { setReplyTo({ id: sm.id, s: snip }); setSel(null) }}>↩ Répondre</button>}
+            {sm.text && <button onClick={() => { navigator.clipboard?.writeText(sm.text).catch(() => {}); setSel(null) }}>Copier</button>}
+            <button onClick={() => { onDelete(sm, false); setSel(null) }}>Supprimer pour moi</button>
+            {sm.dir === 'out' && sm.status !== 'failed' && sm.status !== 'pending' && (
+              <button className="danger" onClick={() => { onDelete(sm, true); setSel(null) }}>Pour tous</button>
+            )}
+            <button className="icon" onClick={() => setSel(null)} aria-label="Fermer">✕</button>
+          </div>
+        )
+      })()}
+      {replyTo && (
+        <div className="replybar"><span className="ell">↩ {replyTo.s}</span><button className="icon" onClick={() => setReplyTo(null)} aria-label="Annuler">✕</button></div>
+      )}
       {contact.left ? (
         <p className="muted small pad">Vous n'êtes plus membre de ce groupe.</p>
       ) : (
@@ -1256,7 +1431,7 @@ function QrScanner({ onResult, onClose }) {
   )
 }
 
-function AddContact({ onAdd }) {
+function AddContact({ onAdd, contacts }) {
   const [scan, setScan] = useState(false)
   const [code, setCode] = useState('')
   const [name, setName] = useState('')
@@ -1267,6 +1442,10 @@ function AddContact({ onAdd }) {
       onSubmit={async (e) => {
         e.preventDefault()
         try {
+          const pk = parseCode(code)
+          const nm = name.trim().toLowerCase()
+          const twin = nm && contacts.find((c) => !c.group && c.pk !== pk && c.name.toLowerCase() === nm)
+          if (twin && !confirm(`Un contact « ${twin.name} » existe déjà avec un autre code. S'agit-il d'une nouvelle personne, ou de la même qui a changé de téléphone ? Comparez le numéro de sécurité en personne avant de lui faire confiance. Ajouter quand même ?`)) return
           await onAdd(code, name)
         } catch (x) {
           setErr(x.message || 'Code invalide')
@@ -1413,6 +1592,11 @@ function Settings({ meta, onChange, onLock, onEnablePin, onDisablePin }) {
       </select>
       <label>Code d'accès à 6 chiffres</label>
       <PinSetting meta={meta} onEnable={onEnablePin} onDisable={onDisablePin} />
+      <label>Accusés de réception (✓✓)</label>
+      <select value={meta.receipts === false ? 'off' : 'on'} onChange={(e) => onChange({ ...meta, receipts: e.target.value === 'on' })}>
+        <option value="on">Activés : mes contacts voient « distribué »</option>
+        <option value="off">Désactivés : je n'en envoie pas</option>
+      </select>
       <label>Notifications</label>
       <NotifSetting />
       <button className="primary" onClick={onLock}>Verrouiller maintenant</button>

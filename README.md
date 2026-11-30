@@ -45,3 +45,17 @@
 - Sur un téléphone, aucun logiciel ne peut garantir l'effacement physique de la mémoire flash ; la protection repose sur le chiffrement : sans phrase secrète, les données effacées ou non sont illisibles.
 - Phrase oubliée = historique perdu (pas de récupération).
 - Non audité : adapté à un usage privé, à faire auditer avant tout usage public.
+
+
+## Confort de conversation
+- ✓ envoyé, ✓✓ distribué (désactivable dans Réglages ; l'accusé ne part que vers vos contacts).
+- Appui sur un message : répondre (citation), copier, supprimer pour moi, supprimer pour tous (vos messages).
+- Effacement automatique (1 h, 24 h, 7 j) : s'applique aux messages que vous envoyez, des deux côtés.
+- Recherche dans la liste (noms et texte des messages, en local).
+- Alerte « téléphone effacé » : le bouton panic prévient chaque contact enregistré avant l'effacement (impossible depuis l'écran verrouillé : la clé n'est pas disponible).
+- Seuls les contacts enregistrés peuvent écrire ; les autres messages sont ignorés et supprimés du relais.
+
+## Sécurité du relais
+- `supabase/security.sql` : limites de débit par IP (hachée), boîtes inactives purgées après 30 jours, taille de message bornée.
+- Phrase secrète : refusée si elle est faible (moins de 4 mots distincts ou motif courant).
+- Marquer un contact « vérifié » après comparaison du numéro de sécurité ; avertissement si un nouveau code porte le nom d'un contact existant.
