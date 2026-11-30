@@ -94,3 +94,11 @@ input.pin { text-align: center; font-size: 28px; letter-spacing: 12px; }
 .welcome p { margin: 0 0 24px; }
 .welcome .enter { width: min(78vw, 280px); padding: 14px; font-size: 18px; letter-spacing: 1px; }
 @keyframes wfade { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.install-back { position: fixed; inset: 0; background: #000a; display: flex; align-items: flex-end; justify-content: center; z-index: 50; animation: wfade .3s ease both; }
+.install { background: var(--panel); border: 1px solid var(--line); border-radius: 18px 18px 0 0; padding: 20px 20px calc(20px + env(safe-area-inset-bottom)); width: min(100%, 460px); display: flex; flex-direction: column; gap: 10px; text-align: center; align-items: stretch; }
+.install img { align-self: center; border-radius: 14px; }
+.install h2 { margin: 0; font-size: 20px; }
+.install p { margin: 0; }
+.install ol { text-align: left; margin: 0; padding-left: 22px; line-height: 1.6; }
+.install .ico { display: inline-block; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; }
+.install .link { background: none; border: 0; color: var(--mut); font-size: 13px; text-decoration: underline; }

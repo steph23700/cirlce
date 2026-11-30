@@ -7,6 +7,7 @@ import { vaultGet, vaultPut, delRaw, loadMeta, saveMeta } from './storage.js'
 import { claim, push, pull, ack, mediaPut, mediaGet, mediaDrop, relayConfigured } from './relay.js'
 import { compressImage, startRecording, baseMime, OK_MIME } from './media.js'
 import { panic } from './panic.js'
+import InstallPrompt from './InstallPrompt.jsx'
 import { askNotif, notifState, notifyNew, setBadge } from './notify.js'
 import { enablePin, unlockWithPin, disablePin, pinProblem, pinSupported, PIN_MAX_TRIES } from './pin.js'
 
@@ -602,6 +603,7 @@ export default function App() {
         <h1>Circle Talk</h1>
         <p className="muted">Messagerie privée chiffrée</p>
         <button className="primary enter" onClick={() => setWelcome(false)}>Enter</button>
+        <InstallPrompt />
       </div>
     )
 
