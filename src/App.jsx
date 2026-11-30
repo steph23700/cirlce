@@ -611,17 +611,14 @@ export default function App() {
           <label>Code d'accès à 6 chiffres (facultatif)</label>
           <input name="c1" type="password" inputMode="numeric" pattern="[0-9]*" maxLength={6} autoComplete="off" placeholder="6 chiffres" />
           <input name="c2" type="password" inputMode="numeric" pattern="[0-9]*" maxLength={6} autoComplete="off" placeholder="Confirmer le code" />
-          <p className="small muted">
-            Il remplace la phrase pour rouvrir Cercle rapidement. La phrase reste nécessaire en secours, et après {PIN_MAX_TRIES} codes faux le code est désactivé.
-          </p>
           <div className="explain">
-            <b>À quoi sert la phrase secrète ?</b>
+            <b>Phrase secrète et code à 6 chiffres</b>
             <ul>
-              <li>Elle verrouille Cercle et chiffre vos messages, contacts et groupes sur ce téléphone.</li>
-              <li>Elle est demandée à chaque ouverture et après un temps d'inactivité.</li>
-              <li>Elle n'est jamais envoyée ni enregistrée : personne ne peut la récupérer, pas même nous.</li>
-              <li>Si vous l'oubliez, l'historique est perdu. Choisissez une phrase longue que vous retenez, par exemple plusieurs mots.</li>
-              <li>Après plusieurs essais incorrects (10 par défaut), tout est effacé automatiquement.</li>
+              <li>La phrase secrète verrouille Cercle et chiffre vos messages, contacts et groupes sur ce téléphone.</li>
+              <li>Elle n'est jamais envoyée ni enregistrée : personne ne peut la récupérer, pas même nous. Si vous l'oubliez, l'historique est perdu. Choisissez plusieurs mots faciles à retenir.</li>
+              <li>Le code à 6 chiffres (facultatif) sert à rouvrir Cercle rapidement, à la place de la phrase. Il protège moins bien : gardez-le pour l'usage courant.</li>
+              <li>Après {PIN_MAX_TRIES} codes faux, le code est désactivé et la phrase secrète est demandée. Après 10 phrases fausses, tout est effacé.</li>
+              <li>Vous pourrez activer, changer ou retirer le code plus tard dans Réglages.</li>
             </ul>
           </div>
           {err && <p className="warn">{err}</p>}
