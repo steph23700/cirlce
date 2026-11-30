@@ -100,6 +100,13 @@ export default function App() {
   const [welcome, setWelcome] = useState(true) // page d'accueil : uniquement à l'ouverture de l'application
   const [passMode, setPassMode] = useState(false) // true : saisie de la phrase au lieu du code à 6 chiffres
   const viewerUrl = useRef(null)
+  const viewerBmp = useRef(null)
+  const freeViewer = () => {
+    if (viewerUrl.current) URL.revokeObjectURL(viewerUrl.current)
+    viewerUrl.current = null
+    viewerBmp.current?.close?.()
+    viewerBmp.current = null
+  }
 
   const dataRef = useRef(data)
   const viewRef = useRef(view)
@@ -146,7 +153,7 @@ export default function App() {
     dataRef.current = { contacts: [], msgs: {} }
     setData(dataRef.current)
     setBadge(0)
-    if (viewerUrl.current) URL.revokeObjectURL(viewerUrl.current)
+    freeViewer()
     await panic(creds)
   }, [])
 
@@ -156,8 +163,7 @@ export default function App() {
       wipe(sess.current.key)
     } catch {}
     sess.current = { key: null, identity: null }
-    if (viewerUrl.current) URL.revokeObjectURL(viewerUrl.current)
-    viewerUrl.current = null
+    freeViewer()
     setViewer(null)
     setD({ contacts: [], msgs: {} })
     go({ name: 'list' })
@@ -592,7 +598,7 @@ export default function App() {
     if (uploaded && delivered === 0) mediaDrop(mid, myId, identity.token).catch(() => {})
     const status = uploaded && delivered === targets.length ? 'sent' : 'failed'
     const cur = dataRef.current
-    const next = (cur.msgs[c.id] || []).map((x) => (x.id === m.id ? { ...x, status } : x))
+    const next = (cur.msgs[c.id] || []).map((x) => (x.id === m.id ? { ...x, status, ...(uploaded ? { mid } : {}) } : x))
     if (sess.current.key) {
       setD({ ...cur, msgs: { ...cur.msgs, [c.id]: next } })
       await saveMsgs(c.id, next)
@@ -620,9 +626,16 @@ export default function App() {
       }
       await patch({ viewed: true, mk: null })
       const bytes = decryptMedia(data, m.mk)
-      const url = URL.createObjectURL(new Blob([bytes], { type: m.mime }))
-      viewerUrl.current = url
-      setViewer({ url, mt: m.mt })
+      const blob = new Blob([bytes], { type: m.mime })
+      if (m.mt === 'img') {
+        const bmp = await createImageBitmap(blob) // dessiné sur un canvas : pas d'image à enregistrer
+        viewerBmp.current = bmp
+        setViewer({ bmp, mt: 'img' })
+      } else {
+        const url = URL.createObjectURL(blob)
+        viewerUrl.current = url
+        setViewer({ url, mt: 'aud' })
+      }
     } catch {
       setViewer(null)
       alert('Impossible de charger le média. Vérifiez la connexion et réessayez.')
@@ -630,8 +643,7 @@ export default function App() {
   }
 
   const closeViewer = () => {
-    if (viewerUrl.current) URL.revokeObjectURL(viewerUrl.current)
-    viewerUrl.current = null
+    freeViewer()
     setViewer(null)
   }
 
@@ -658,6 +670,7 @@ export default function App() {
       : old.filter((x) => x.id !== m.id)
     setD({ ...cur, msgs: { ...cur.msgs, [c.id]: list } })
     await saveMsgs(c.id, list)
+    if (forAll && m.dir === 'out' && m.mid) mediaDrop(m.mid, mailboxId(identity.pk), identity.token).catch(() => {})
     if (forAll && m.dir === 'out') {
       const targets = c.group ? c.members.filter((p) => p !== identity.pk) : [c.pk]
       const note = { id: randomId(), t: Date.now(), k: 'dl', ids: [m.id], ...(c.group ? { g: c.id } : {}) }
@@ -930,11 +943,18 @@ export default function App() {
       {viewer && (
         <div className="viewer" onClick={viewer.loading ? undefined : closeViewer}>
           {viewer.loading && <div className="spin" />}
-          {viewer.url && viewer.mt === 'img' && <img src={viewer.url} alt="" />}
+          {viewer.bmp && <ViewerCanvas bmp={viewer.bmp} />}
           {viewer.url && viewer.mt === 'aud' && (
-            <audio src={viewer.url} controls autoPlay onClick={(e) => e.stopPropagation()} />
+            <audio
+              src={viewer.url}
+              controls
+              autoPlay
+              controlsList="nodownload noplaybackrate"
+              onContextMenu={(e) => e.preventDefault()}
+              onClick={(e) => e.stopPropagation()}
+            />
           )}
-          {viewer.url && (
+          {(viewer.url || viewer.bmp) && (
             <>
               <p className="small muted">Ce média disparaît dès que vous fermez cet écran.</p>
               <button className="primary">Fermer</button>
@@ -1098,6 +1118,68 @@ export default function App() {
 }
 
 // ---------- Conversation ----------
+function ViewerCanvas({ bmp }) {
+  const ref = useRef()
+  useEffect(() => {
+    const cv = ref.current
+    const r = Math.min(1, (window.innerWidth * 0.94) / bmp.width, (window.innerHeight * 0.72) / bmp.height)
+    cv.width = Math.round(bmp.width * r * (window.devicePixelRatio || 1))
+    cv.height = Math.round(bmp.height * r * (window.devicePixelRatio || 1))
+    cv.style.width = Math.round(bmp.width * r) + 'px'
+    cv.style.height = Math.round(bmp.height * r) + 'px'
+    cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height)
+  }, [bmp])
+  return <canvas ref={ref} className="vcanvas" onContextMenu={(e) => e.preventDefault()} />
+}
+
+// Appareil photo intégré : la photo ne passe jamais par la galerie du téléphone.
+function CameraCapture({ onShot, onGallery, onClose }) {
+  const vref = useRef()
+  const streamRef = useRef(null)
+  const [facing, setFacing] = useState('environment')
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    let dead = false
+    ;(async () => {
+      try {
+        streamRef.current?.getTracks().forEach((t) => t.stop())
+        const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing } }, audio: false })
+        if (dead) return st.getTracks().forEach((t) => t.stop())
+        streamRef.current = st
+        vref.current.srcObject = st
+        await vref.current.play().catch(() => {})
+      } catch {
+        setErr('Appareil photo indisponible : autorisez-le, ou choisissez une photo dans la galerie.')
+      }
+    })()
+    return () => {
+      dead = true
+      streamRef.current?.getTracks().forEach((t) => t.stop())
+    }
+  }, [facing])
+  const shoot = () => {
+    const v = vref.current
+    if (!v?.videoWidth) return
+    const cv = document.createElement('canvas')
+    cv.width = v.videoWidth
+    cv.height = v.videoHeight
+    cv.getContext('2d').drawImage(v, 0, 0)
+    cv.toBlob((b) => b && onShot(b), 'image/jpeg', 0.9)
+  }
+  return (
+    <div className="camera">
+      <video ref={vref} playsInline muted />
+      {err && <p className="small warn pad">{err}</p>}
+      <div className="camctl">
+        <button type="button" onClick={onGallery}>🖼 Galerie</button>
+        <button type="button" className="shutter" onClick={shoot} aria-label="Prendre la photo" />
+        <button type="button" onClick={() => setFacing(facing === 'environment' ? 'user' : 'environment')}>🔄</button>
+      </div>
+      <button type="button" className="camclose" onClick={onClose} aria-label="Fermer">✕</button>
+    </div>
+  )
+}
+
 function Chat({ contact, list, me, onBack, onSend, onDelete, onTtl, onVerify, onRetry, onOpen, onRename, onClear, onRemove, panic, nameOf, candidates, onGroupUpdate, onSendMedia, onOpenMedia }) {
   const [text, setText] = useState('')
   const [info, setInfo] = useState(false)
@@ -1110,6 +1192,7 @@ function Chat({ contact, list, me, onBack, onSend, onDelete, onTtl, onVerify, on
   const [mErr, setMErr] = useState('')
   const [mBusy, setMBusy] = useState(false)
   const [sel, setSel] = useState(null)
+  const [cam, setCam] = useState(false)
   const [replyTo, setReplyTo] = useState(null)
   useEffect(() => () => recRef.current?.cancel?.(), [])
 
@@ -1117,6 +1200,10 @@ function Chat({ contact, list, me, onBack, onSend, onDelete, onTtl, onVerify, on
     const f = e.target.files?.[0]
     e.target.value = ''
     if (!f) return
+    await sendPhoto(f)
+  }
+  const sendPhoto = async (f) => {
+    setCam(false)
     setMErr('')
     setMBusy(true)
     try {
@@ -1356,6 +1443,7 @@ function Chat({ contact, list, me, onBack, onSend, onDelete, onTtl, onVerify, on
         ) : (
           <form className="composer" onSubmit={submit}>
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={pickImage} />
+            {cam && <CameraCapture onShot={sendPhoto} onGallery={() => fileRef.current?.click()} onClose={() => setCam(false)} />}
             <div className="pill">
               <textarea
                 rows={1}
@@ -1367,7 +1455,7 @@ function Chat({ contact, list, me, onBack, onSend, onDelete, onTtl, onVerify, on
                 autoCorrect="off"
                 onChange={(e) => setText(e.target.value)}
               />
-              <button type="button" className="icon" disabled={mBusy} onClick={() => fileRef.current?.click()} aria-label="Envoyer une photo">📷</button>
+              <button type="button" className="icon" disabled={mBusy} onClick={() => (navigator.mediaDevices?.getUserMedia ? setCam(true) : fileRef.current?.click())} aria-label="Envoyer une photo">📷</button>
             </div>
             {text.trim() ? (
               <button className="round" aria-label="Envoyer">➤</button>
