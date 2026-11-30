@@ -761,6 +761,7 @@ export default function App() {
         <h1>Circle Talk</h1>
         <p className="muted">Messagerie privée chiffrée</p>
         <button className="primary enter" onClick={() => setWelcome(false)}>Enter</button>
+        <p className="version small muted">Version {__APP_VERSION__} · {__BUILD_DATE__}</p>
         <InstallPrompt />
       </div>
     )
