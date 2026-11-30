@@ -8,6 +8,7 @@ import { claim, push, pull, ack, mediaPut, mediaGet, mediaDrop, relayConfigured 
 import { compressImage, startRecording, baseMime, OK_MIME } from './media.js'
 import { panic } from './panic.js'
 import { askNotif, notifState, notifyNew, setBadge } from './notify.js'
+import { enablePin, unlockWithPin, disablePin, pinProblem, pinSupported, PIN_MAX_TRIES } from './pin.js'
 
 const MAX_TEXT = 4000
 const POLL_MS = 4000
@@ -64,6 +65,7 @@ export default function App() {
   const [view, setView] = useState({ name: 'list' }) // list | chat | add | me | settings
   const [meta, setMeta] = useState(null)
   const [viewer, setViewer] = useState(null) // média ouvert en plein écran
+  const [passMode, setPassMode] = useState(false) // true : saisie de la phrase au lieu du code à 6 chiffres
   const viewerUrl = useRef(null)
 
   const dataRef = useRef(data)
@@ -118,6 +120,7 @@ export default function App() {
     setD({ contacts: [], msgs: {} })
     go({ name: 'list' })
     setMeta(loadMeta())
+    setPassMode(false)
     setPhase('locked')
   }, [])
 
@@ -172,6 +175,13 @@ export default function App() {
     const p2 = f.get('p2')
     if (p1.length < 10) return setErr('Phrase secrète : 10 caractères minimum.')
     if (p1 !== p2) return setErr('Les deux phrases ne correspondent pas.')
+    const c1 = (f.get('c1') || '').trim()
+    const c2 = (f.get('c2') || '').trim()
+    if (c1 || c2) {
+      if (!pinSupported()) return setErr("Code à 6 chiffres indisponible sur ce navigateur : laissez ces champs vides.")
+      if (pinProblem(c1)) return setErr(pinProblem(c1))
+      if (c1 !== c2) return setErr('Les deux codes ne correspondent pas.')
+    }
     setErr('')
     setBusy(true)
     await new Promise((r) => setTimeout(r, 40))
@@ -182,6 +192,11 @@ export default function App() {
       const m = { salt: b64(salt), tries: 0, maxTries: 10, lockMin: 2 }
       await vaultPut(key, 'identity', identity)
       await vaultPut(key, 'contacts', [])
+      if (c1) {
+        m.pinSalt = await enablePin(key, c1)
+        m.pin = true
+        m.pinTries = 0
+      }
       saveMeta(m)
       setMeta(m)
       navigator.storage?.persist?.()
@@ -190,6 +205,50 @@ export default function App() {
       setErr('Erreur à la création du coffre.')
     }
     setBusy(false)
+  }
+
+  const onUnlockPin = async (pin) => {
+    if (busy) return
+    setErr('')
+    setBusy(true)
+    await new Promise((r) => setTimeout(r, 40))
+    const m = loadMeta()
+    try {
+      const key = await unlockWithPin(pin, m.pinSalt)
+      const identity = await vaultGet(key, 'identity')
+      if (!identity) throw new Error('bad')
+      const contacts = (await vaultGet(key, 'contacts')) || []
+      saveMeta({ ...m, tries: 0, pinTries: 0 })
+      await enter(key, identity, contacts)
+    } catch {
+      const n = (m.pinTries || 0) + 1
+      if (n >= PIN_MAX_TRIES) {
+        await disablePin().catch(() => {})
+        const { pin: _p, pinSalt: _s, ...rest } = m
+        saveMeta({ ...rest, pinTries: 0 })
+        setMeta({ ...rest, pinTries: 0 })
+        setPassMode(true)
+        setErr(`Code désactivé après ${PIN_MAX_TRIES} essais : saisissez votre phrase secrète.`)
+      } else {
+        saveMeta({ ...m, pinTries: n })
+        setMeta({ ...m, pinTries: n })
+        setErr(`Code incorrect (${n}/${PIN_MAX_TRIES} avant désactivation).`)
+      }
+    }
+    setBusy(false)
+  }
+
+  const enablePinNow = async (pin) => {
+    const salt = await enablePin(sess.current.key, pin)
+    const m = { ...loadMeta(), pin: true, pinSalt: salt, pinTries: 0 }
+    saveMeta(m)
+    setMeta(m)
+  }
+  const disablePinNow = async () => {
+    await disablePin()
+    const { pin: _p, pinSalt: _s, ...rest } = loadMeta()
+    saveMeta(rest)
+    setMeta(rest)
   }
 
   const onUnlock = async (e) => {
@@ -549,6 +608,12 @@ export default function App() {
           <input name="p1" type="password" autoComplete="off" autoCapitalize="off" required />
           <label>Confirmer</label>
           <input name="p2" type="password" autoComplete="off" autoCapitalize="off" required />
+          <label>Code d'accès à 6 chiffres (facultatif)</label>
+          <input name="c1" type="password" inputMode="numeric" pattern="[0-9]*" maxLength={6} autoComplete="off" placeholder="6 chiffres" />
+          <input name="c2" type="password" inputMode="numeric" pattern="[0-9]*" maxLength={6} autoComplete="off" placeholder="Confirmer le code" />
+          <p className="small muted">
+            Il remplace la phrase pour rouvrir Cercle rapidement. La phrase reste nécessaire en secours, et après {PIN_MAX_TRIES} codes faux le code est désactivé.
+          </p>
           <div className="explain">
             <b>À quoi sert la phrase secrète ?</b>
             <ul>
@@ -571,13 +636,45 @@ export default function App() {
     return (
       <div className="screen auth">
         <h1>Cercle</h1>
-        <form onSubmit={onUnlock}>
-          <input name="p" type="password" placeholder="Phrase secrète" autoComplete="off" autoCapitalize="off" autoFocus />
-          {err && <p className="warn">{err}</p>}
-          <button className="primary" disabled={busy}>
-            {busy ? 'Déverrouillage…' : 'Déverrouiller'}
-          </button>
-        </form>
+        {meta?.pin && !passMode ? (
+          <div>
+            <input
+              className="pin"
+              name="pin"
+              type="password"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength={6}
+              placeholder="Code à 6 chiffres"
+              autoComplete="off"
+              autoFocus
+              disabled={busy}
+              onChange={(e) => {
+                const v = e.target.value.replace(/\D/g, '')
+                e.target.value = v
+                if (v.length === 6) onUnlockPin(v).then(() => (e.target.value = ''))
+              }}
+            />
+            {busy && <p className="small muted center-t">Déverrouillage…</p>}
+            {err && <p className="warn">{err}</p>}
+            <button type="button" className="linklike" onClick={() => { setErr(''); setPassMode(true) }}>
+              Utiliser la phrase secrète
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={onUnlock}>
+            <input name="p" type="password" placeholder="Phrase secrète" autoComplete="off" autoCapitalize="off" autoFocus />
+            {err && <p className="warn">{err}</p>}
+            <button className="primary" disabled={busy}>
+              {busy ? 'Déverrouillage…' : 'Déverrouiller'}
+            </button>
+            {meta?.pin && (
+              <button type="button" className="linklike" onClick={() => { setErr(''); setPassMode(false) }}>
+                Utiliser mon code à 6 chiffres
+              </button>
+            )}
+          </form>
+        )}
         <div className="spacer" />
         <PanicButton onTrigger={doPanic} label="TOUT EFFACER" />
         <p className="small muted center-t">Maintenir 1 s. Efface cet appareil (le relais expire seul sous 7 jours).</p>
@@ -693,6 +790,8 @@ export default function App() {
             setMeta(m)
           }}
           onLock={lock}
+          onEnablePin={enablePinNow}
+          onDisablePin={disablePinNow}
         />
       </div>
     )
@@ -1153,7 +1252,51 @@ function NotifSetting() {
   )
 }
 
-function Settings({ meta, onChange, onLock }) {
+function PinSetting({ meta, onEnable, onDisable }) {
+  const [a, setA] = useState('')
+  const [b, setB] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [ok, setOk] = useState('')
+  if (!pinSupported()) return <p className="small muted">Indisponible sur ce navigateur.</p>
+  const save = async () => {
+    setOk('')
+    const p = pinProblem(a)
+    if (p) return setErr(p)
+    if (a !== b) return setErr('Les deux codes ne correspondent pas.')
+    setErr('')
+    setBusy(true)
+    await new Promise((r) => setTimeout(r, 40))
+    try {
+      await onEnable(a)
+      setA('')
+      setB('')
+      setOk('Code enregistré.')
+    } catch {
+      setErr("Impossible d'enregistrer le code.")
+    }
+    setBusy(false)
+  }
+  return (
+    <div>
+      <p className="small muted">
+        {meta.pin
+          ? 'Activé : il remplace la phrase à chaque déverrouillage. Après 5 codes faux, il est désactivé et la phrase redevient nécessaire.'
+          : 'Désactivé : la phrase secrète est demandée à chaque fois.'}
+      </p>
+      <input type="password" inputMode="numeric" pattern="[0-9]*" maxLength={6} placeholder={meta.pin ? 'Nouveau code (6 chiffres)' : 'Code (6 chiffres)'} value={a} onChange={(e) => setA(e.target.value.replace(/\D/g, ''))} />
+      <input type="password" inputMode="numeric" pattern="[0-9]*" maxLength={6} placeholder="Confirmer le code" value={b} onChange={(e) => setB(e.target.value.replace(/\D/g, ''))} />
+      {err && <p className="warn small">{err}</p>}
+      {ok && <p className="small muted">{ok}</p>}
+      <div className="row gap">
+        <button disabled={busy || a.length < 6} onClick={save}>{busy ? 'Enregistrement…' : meta.pin ? 'Changer le code' : 'Activer le code'}</button>
+        {meta.pin && <button className="danger" onClick={() => onDisable().then(() => setOk('Code désactivé.'))}>Désactiver</button>}
+      </div>
+    </div>
+  )
+}
+
+function Settings({ meta, onChange, onLock, onEnablePin, onDisablePin }) {
   return (
     <div className="pad">
       <label>Verrouillage automatique</label>
@@ -1171,6 +1314,8 @@ function Settings({ meta, onChange, onLock }) {
         <option value={20}>20 essais</option>
         <option value={0}>désactivé</option>
       </select>
+      <label>Code d'accès à 6 chiffres</label>
+      <PinSetting meta={meta} onEnable={onEnablePin} onDisable={onDisablePin} />
       <label>Notifications</label>
       <NotifSetting />
       <button className="primary" onClick={onLock}>Verrouiller maintenant</button>

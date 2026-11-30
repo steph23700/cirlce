@@ -85,3 +85,5 @@ header .title { flex: 1; font-weight: 600; font-size: 18px; overflow: hidden; te
 .qr { display: block; width: min(80vw, 300px); height: auto; margin: 12px auto; border-radius: 12px; background: #fff; }
 .scanner video { width: min(92vw, 420px); max-height: 60vh; object-fit: cover; border-radius: 12px; background: #000; }
 .scanner .frame { position: absolute; width: 56vmin; height: 56vmin; max-width: 260px; max-height: 260px; border: 3px solid var(--acc); border-radius: 16px; pointer-events: none; margin-bottom: 60px; }
+
+input.pin { text-align: center; font-size: 28px; letter-spacing: 12px; }

@@ -31,6 +31,13 @@
 - Mise en place : exécuter aussi `supabase/media.sql`.
 - Limites : aucun logiciel n'empêche une capture d'écran ; un vocal enregistré sur Android (webm) peut ne pas se lire sur iPhone.
 
+## Code d'accès à 6 chiffres
+
+- Facultatif, proposé à la création du coffre et activable ensuite dans Réglages. Il remplace la phrase secrète pour rouvrir Cercle ; la phrase reste la clé principale et le secours.
+- La clé du coffre est enveloppée par Argon2id(code) puis par une clé d'appareil non exportable (WebCrypto) : copier les données du téléphone ne suffit pas pour tester les codes ailleurs.
+- Après 5 codes faux, le code est désactivé (le coffre n'est pas effacé) et la phrase redevient obligatoire. Codes triviaux (123456, 000000…) refusés.
+- Un code à 6 chiffres reste faible face à quelqu'un qui contrôle l'appareil : pour une protection maximale, ne l'activez pas.
+
 ## Limites à connaître
 
 - Une PWA ne peut pas recevoir de notification quand elle est fermée : les messages arrivent à l'ouverture (puis toutes les 4 s).
