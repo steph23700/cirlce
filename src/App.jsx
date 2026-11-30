@@ -55,6 +55,32 @@ function PanicButton({ onTrigger, label = 'PANIC' }) {
   )
 }
 
+const hm = (t) => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+const dayKey = (t) => new Date(t).toDateString()
+const dayLabel = (t) => {
+  const d = new Date(t), n = new Date()
+  if (d.toDateString() === n.toDateString()) return "Aujourd'hui"
+  if (d.toDateString() === new Date(n - 864e5).toDateString()) return 'Hier'
+  return d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })
+}
+const listTime = (t) => {
+  const d = new Date(t), n = new Date()
+  if (d.toDateString() === n.toDateString()) return hm(t)
+  if (d.toDateString() === new Date(n - 864e5).toDateString()) return 'Hier'
+  return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })
+}
+const HUES = [212, 262, 172, 28, 330, 196, 100, 8]
+function Avatar({ c, size = 46 }) {
+  let h = 0
+  for (const ch of c.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0
+  const hue = HUES[h % HUES.length]
+  const ini = (c.name || '?').replace(/^[^\p{L}\p{N}]+/u, '').slice(0, 1).toUpperCase() || '?'
+  return (
+    <span className={'avatar' + (c.group ? ' grp' : '')} style={{ width: size, height: size, fontSize: size * 0.42, '--h': hue }}>
+      {c.group ? '👥' : ini}
+    </span>
+  )
+}
 const fmt = (t) =>
   new Date(t).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 
@@ -720,6 +746,15 @@ export default function App() {
     </header>
   )
 
+  const tabbar = (active) => (
+    <nav className="tabs">
+      <button className={active === 'list' ? 'on' : ''} onClick={() => go({ name: 'list' })}><span>💬</span>Discussions</button>
+      <button className={active === 'me' ? 'on' : ''} onClick={() => go({ name: 'me' })}><span>▦</span>Mon code</button>
+      <button className={active === 'settings' ? 'on' : ''} onClick={() => go({ name: 'settings' })}><span>⚙︎</span>Réglages</button>
+      <button onClick={lock}><span>🔒</span>Verrouiller</button>
+    </nav>
+  )
+
   if (view.name === 'chat') {
     const c = contacts.find((x) => x.id === view.cid)
     if (!c) return <div />
@@ -768,8 +803,8 @@ export default function App() {
       <div className="screen">
         {header('Nouvelle conversation', true)}
         <ul className="list">
-          <li onClick={() => go({ name: 'newgroup' })}><b>👥 Nouveau groupe</b></li>
-          <li onClick={() => go({ name: 'add' })}><b>＋ Ajouter un contact</b></li>
+          <li onClick={() => go({ name: 'newgroup' })}><span className="avatar act">👥</span><div className="body"><b>Nouveau groupe</b></div></li>
+          <li onClick={() => go({ name: 'add' })}><span className="avatar act">＋</span><div className="body"><b>Ajouter un contact</b></div></li>
           {contacts.filter((c) => !c.group).length === 0 && (
             <li className="muted pad">Aucun contact. Échangez vos codes via « Mon code » puis « Ajouter un contact ».</li>
           )}
@@ -777,7 +812,8 @@ export default function App() {
             .sort((a, b) => a.name.localeCompare(b.name))
             .map((c) => (
               <li key={c.id} onClick={() => go({ name: 'chat', cid: c.id })}>
-                <b>{c.name}</b>
+                <Avatar c={c} />
+                <div className="body"><b>{c.name}</b></div>
               </li>
             ))}
         </ul>
@@ -815,7 +851,8 @@ export default function App() {
     return (
       <div className="screen">
         {header('Mon code', true)}
-        <MyCode code={makeCode(identity.pk)} />
+        <div className="scroll"><MyCode code={makeCode(identity.pk)} /></div>
+        {tabbar('me')}
       </div>
     )
 
@@ -823,7 +860,7 @@ export default function App() {
     return (
       <div className="screen">
         {header('Réglages', true)}
-        <Settings
+        <div className="scroll"><Settings
           meta={loadMeta()}
           onChange={(m) => {
             saveMeta(m)
@@ -832,37 +869,46 @@ export default function App() {
           onLock={lock}
           onEnablePin={enablePinNow}
           onDisablePin={disablePinNow}
-        />
+        /></div>
+        {tabbar('settings')}
       </div>
     )
 
   return (
     <div className="screen">
       {header()}
-      <div className="toolbar">
-        <button className="primary" onClick={() => go({ name: 'newchat' })}>✎ Nouvelle conversation</button>
-        <button onClick={() => go({ name: 'me' })}>Mon code</button>
-        <button onClick={() => go({ name: 'settings' })}>Réglages</button>
-        <button onClick={lock}>🔒</button>
-      </div>
       {!relayConfigured && <p className="warn pad">Relais non configuré : l'envoi est désactivé.</p>}
-      <ul className="list">
-        {sorted.length === 0 && <li className="muted pad">Aucune conversation. Appuyez sur « ✎ Nouvelle conversation » pour écrire à un contact ou créer un groupe.</li>}
+      <ul className="list convs">
+        {sorted.length === 0 && (
+          <li className="empty">
+            <div className="ring" />
+            <b>Aucune conversation</b>
+            <span className="muted small">Appuyez sur ✎ pour écrire à un contact ou créer un groupe.</span>
+          </li>
+        )}
         {sorted.map((c) => {
           const last = (msgs[c.id] || []).slice(-1)[0]
           return (
             <li key={c.id} onClick={() => go({ name: 'chat', cid: c.id })}>
-              <div className="row">
-                <b>{c.group ? '👥 ' : ''}{c.name}</b>
-                {c.unread > 0 && <span className="badge">{c.unread}</span>}
+              <Avatar c={c} />
+              <div className="body">
+                <div className="row">
+                  <b className="ell">{c.name}</b>
+                  <span className={'when small' + (c.unread > 0 ? ' hot' : '')}>{last ? listTime(last.t) : ''}</span>
+                </div>
+                <div className="row">
+                  <span className="muted small ell">{last
+                    ? (last.dir === 'out' ? '✓ ' : last.dir === 'in' && c.group ? nameOf(last.from) + ' : ' : '') + previewOf(last)
+                    : 'Aucun message'}</span>
+                  {c.unread > 0 && <span className="badge">{c.unread}</span>}
+                </div>
               </div>
-              <div className="muted small ell">{last
-                  ? (last.dir === 'out' ? 'Vous : ' : last.dir === 'in' && c.group ? nameOf(last.from) + ' : ' : '') + previewOf(last)
-                  : 'Aucun message'}</div>
             </li>
           )
         })}
       </ul>
+      <button className="fab" aria-label="Nouvelle conversation" onClick={() => go({ name: 'newchat' })}>✎</button>
+      {tabbar('list')}
     </div>
   )
 }
@@ -943,8 +989,12 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
     <div className="screen chat">
       <header>
         <button className="icon" onClick={onBack}>‹</button>
-        <button className="title linklike" onClick={() => setInfo(!info)}>
-          {contact.group ? '👥 ' : ''}{contact.name} {contact.unknown ? '⚠' : ''} <span className="muted small">ⓘ</span>
+        <button className="title linklike who" onClick={() => setInfo(!info)}>
+          <Avatar c={contact} size={38} />
+          <span className="wtxt">
+            <b className="ell">{contact.name} {contact.unknown ? '⚠' : ''}</b>
+            <span className="muted small ell">{contact.group ? `${contact.members.length} membres` : '🔒 chiffré de bout en bout'}</span>
+          </span>
         </button>
         {panic}
       </header>
@@ -1027,8 +1077,10 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
         </div>
       )}
       <div className="msgs">
-        {list.map((m) => (
-          <div key={m.id} className={'bubble ' + m.dir}>
+        {list.map((m, i) => (
+          <React.Fragment key={m.id}>
+          {(i === 0 || dayKey(list[i - 1].t) !== dayKey(m.t)) && <div className="day">{dayLabel(m.t)}</div>}
+          <div className={'bubble ' + m.dir}>
             {contact.group && m.dir === 'in' && <div className="from">{nameOf(m.from)}</div>}
             {m.kind === 'media' ? (
               m.dir === 'in' ? (
@@ -1047,10 +1099,10 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
               <div className="txt">{m.text}</div>
             )}
             <div className="meta">
-              {m.dir !== 'sys' && fmt(m.t)}
+              {m.dir !== 'sys' && hm(m.t)}
               {m.dir === 'out' && (
                 <>
-                  {' · '}
+                  {' '}
                   {m.status === 'pending' ? '…' : m.status === 'failed' ? (
                     m.kind === 'media' ? (
                       <span className="warn">échec · renvoyez le média</span>
@@ -1062,6 +1114,7 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
               )}
             </div>
           </div>
+          </React.Fragment>
         ))}
         <div ref={end} />
       </div>
@@ -1079,19 +1132,24 @@ function Chat({ contact, list, me, onBack, onSend, onRetry, onOpen, onRename, on
         ) : (
           <form className="composer" onSubmit={submit}>
             <input ref={fileRef} type="file" accept="image/*" hidden onChange={pickImage} />
-            <button type="button" className="icon" disabled={mBusy} onClick={() => fileRef.current?.click()} aria-label="Envoyer une photo">📷</button>
-            <button type="button" className="icon" disabled={mBusy} onClick={beginRec} aria-label="Message vocal">🎤</button>
-            <textarea
-              rows={1}
-              value={text}
-              maxLength={MAX_TEXT}
-              placeholder={mBusy ? 'Envoi du média…' : 'Message'}
-              spellCheck={false}
-              autoComplete="off"
-              autoCorrect="off"
-              onChange={(e) => setText(e.target.value)}
-            />
-            <button className="primary" disabled={!text.trim()}>Envoyer</button>
+            <div className="pill">
+              <textarea
+                rows={1}
+                value={text}
+                maxLength={MAX_TEXT}
+                placeholder={mBusy ? 'Envoi du média…' : 'Message'}
+                spellCheck={false}
+                autoComplete="off"
+                autoCorrect="off"
+                onChange={(e) => setText(e.target.value)}
+              />
+              <button type="button" className="icon" disabled={mBusy} onClick={() => fileRef.current?.click()} aria-label="Envoyer une photo">📷</button>
+            </div>
+            {text.trim() ? (
+              <button className="round" aria-label="Envoyer">➤</button>
+            ) : (
+              <button type="button" className="round" disabled={mBusy} onClick={beginRec} aria-label="Message vocal">🎤</button>
+            )}
           </form>
         )}
       </>
