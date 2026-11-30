@@ -68,4 +68,24 @@ console.log('ok  coffre local (Argon2id + secretbox)')
   console.log('ok  médias : chiffrement aller-retour, mauvaise clé refusée')
 }
 
+// QR code : le code d'identité survit à la génération puis au décodage
+{
+  const QR = (await import('qrcode')).default
+  const jsQR = (await import('jsqr')).default
+  const id = C.newIdentity()
+  const code = C.makeCode(id.pk)
+  const q = QR.create(code, { errorCorrectionLevel: 'M' })
+  const n = q.modules.size, scale = 6, margin = 4, size = (n + margin * 2) * scale
+  const px = new Uint8ClampedArray(size * size * 4).fill(255)
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.modules.get(x, y))
+    for (let dy = 0; dy < scale; dy++) for (let dx = 0; dx < scale; dx++) {
+      const o = (((y + margin) * scale + dy) * size + (x + margin) * scale + dx) * 4
+      px[o] = px[o + 1] = px[o + 2] = 0
+    }
+  const r = jsQR(px, size, size)
+  assert.equal(r?.data, code)
+  assert.equal(C.parseCode(r.data), id.pk)
+  console.log('ok  QR code : génération puis lecture identiques')
+}
+
 console.log('\nTous les tests passent.')

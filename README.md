@@ -12,7 +12,7 @@
 2. `cp .env.example .env` puis renseigner l'URL et la clé `anon` (publishable) du projet.
 3. `npm install && npm run dev` (test local) ou `npm run build` puis déployer `dist/` (Vercel).
 4. Sur le téléphone : ouvrir l'URL → « Ajouter à l'écran d'accueil ».
-5. Chacun copie son code (« Mon code »), l'envoie à l'autre, l'ajoute (« ＋ Contact »), puis compare le **numéro de sécurité** en personne ou par téléphone.
+5. Chacun fait scanner son QR code (« Mon code ») par l'autre via « ＋ Contact », « 📷 Scanner un QR code », ou copie son code (« Mon code »), l'envoie à l'autre, l'ajoute (« ＋ Contact »), puis compare le **numéro de sécurité** en personne ou par téléphone.
 
 `npm test` : tests de la couche crypto.
 

@@ -81,3 +81,7 @@ header .title { flex: 1; font-weight: 600; font-size: 18px; overflow: hidden; te
 .viewer { position: fixed; inset: 0; z-index: 50; background: #000e; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 16px; }
 .viewer img { max-width: 100%; max-height: 72vh; border-radius: 8px; }
 .viewer audio { width: min(92vw, 420px); }
+
+.qr { display: block; width: min(80vw, 300px); height: auto; margin: 12px auto; border-radius: 12px; background: #fff; }
+.scanner video { width: min(92vw, 420px); max-height: 60vh; object-fit: cover; border-radius: 12px; background: #000; }
+.scanner .frame { position: absolute; width: 56vmin; height: 56vmin; max-width: 260px; max-height: 260px; border: 3px solid var(--acc); border-radius: 16px; pointer-events: none; margin-bottom: 60px; }

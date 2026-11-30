@@ -1000,7 +1000,68 @@ function NewGroup({ contacts, onCreate }) {
   )
 }
 
+function QrScanner({ onResult, onClose }) {
+  const video = useRef()
+  const [msg, setMsg] = useState('Démarrage de la caméra…')
+  useEffect(() => {
+    let stop = false
+    let stream
+    let raf
+    ;(async () => {
+      try {
+        const jsQR = (await import('jsqr')).default
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+        if (stop) return stream.getTracks().forEach((t) => t.stop())
+        const v = video.current
+        v.srcObject = stream
+        await v.play()
+        setMsg('Placez le QR code dans le cadre.')
+        const cv = document.createElement('canvas')
+        const ctx = cv.getContext('2d', { willReadFrequently: true })
+        let last = 0
+        const tick = (now) => {
+          if (stop) return
+          if (now - last > 120 && v.videoWidth) {
+            last = now
+            const k = Math.min(1, 640 / v.videoWidth)
+            cv.width = Math.round(v.videoWidth * k)
+            cv.height = Math.round(v.videoHeight * k)
+            ctx.drawImage(v, 0, 0, cv.width, cv.height)
+            const img = ctx.getImageData(0, 0, cv.width, cv.height)
+            const r = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' })
+            if (r?.data && r.data.startsWith('CP1.')) {
+              stop = true
+              stream.getTracks().forEach((t) => t.stop())
+              onResult(r.data)
+              return
+            }
+          }
+          raf = requestAnimationFrame(tick)
+        }
+        raf = requestAnimationFrame(tick)
+      } catch {
+        setMsg("Caméra indisponible ou refusée. Autorisez-la dans les réglages, ou collez le code.")
+      }
+    })()
+    return () => {
+      stop = true
+      cancelAnimationFrame(raf)
+      stream?.getTracks().forEach((t) => t.stop())
+    }
+    // eslint-disable-next-line
+  }, [])
+  return (
+    <div className="viewer scanner">
+      <video ref={video} playsInline muted autoPlay />
+      <div className="frame" />
+      <p className="small">{msg}</p>
+      <button type="button" onClick={onClose}>Annuler</button>
+    </div>
+  )
+}
+
 function AddContact({ onAdd }) {
+  const [scan, setScan] = useState(false)
   const [code, setCode] = useState('')
   const [name, setName] = useState('')
   const [err, setErr] = useState('')
@@ -1016,7 +1077,18 @@ function AddContact({ onAdd }) {
         }
       }}
     >
-      <label>Code du contact</label>
+      <button type="button" className="primary" onClick={() => setScan(true)}>📷 Scanner un QR code</button>
+      {scan && (
+        <QrScanner
+          onClose={() => setScan(false)}
+          onResult={(t) => {
+            setCode(t)
+            setErr('')
+            setScan(false)
+          }}
+        />
+      )}
+      <label>Ou collez le code du contact</label>
       <textarea rows={3} value={code} onChange={(e) => setCode(e.target.value)} placeholder="CP1.…" autoCapitalize="off" spellCheck={false} />
       <label>Nom (facultatif)</label>
       <input value={name} onChange={(e) => setName(e.target.value)} />
@@ -1029,9 +1101,21 @@ function AddContact({ onAdd }) {
 
 function MyCode({ code }) {
   const [done, setDone] = useState(false)
+  const [qr, setQr] = useState('')
+  useEffect(() => {
+    let alive = true
+    import('qrcode')
+      .then((Q) => Q.toDataURL(code, { errorCorrectionLevel: 'M', margin: 2, width: 320, color: { dark: '#000000', light: '#ffffff' } }))
+      .then((u) => alive && setQr(u))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [code])
   return (
     <div className="pad">
-      <p className="muted">Votre code public (sans danger à partager) :</p>
+      <p className="muted">Faites scanner ce QR code par votre contact, ou envoyez-lui le code ci-dessous. Il est public, sans danger à partager.</p>
+      {qr && <img className="qr" src={qr} alt="QR code de votre identité Cercle" />}
       <code className="code">{code}</code>
       <div className="row gap">
         <button
