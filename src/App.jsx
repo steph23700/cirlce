@@ -13,7 +13,8 @@ import { askNotif, notifState, notifyNew, setBadge, enablePush, disablePush, pus
 import { enablePin, unlockWithPin, disablePin, pinProblem, pinSupported, PIN_MAX_TRIES } from './pin.js'
 
 const MAX_TEXT = 4000
-const POLL_MS = 4000
+const POLL_MS = 1500
+const POLL_HIDDEN_MS = 10000
 const MAX_MEMBERS = 20
 const previewOf = (m) => m.deleted ? '🚫 Message supprimé' : (m.kind === 'media' ? (m.mt === 'img' ? '📷 Photo' : '🎤 Message vocal') : m.text)
 const validGid = (g) => typeof g === 'string' && /^g_[0-9a-f]{24}$/.test(g)
@@ -471,18 +472,19 @@ export default function App() {
         }
       }
       if (sess.current.key) {
+        setD({ contacts, msgs }) // affichage immédiat
+        if (newIn > 0) notifyNew(newIn)
         for (const cid of touched) await saveMsgs(cid, msgs[cid])
         if (cdirty) await saveContacts(contacts)
-        setD({ contacts, msgs })
+        // accusés de réception envoyés tout de suite (en parallèle), avant même la suppression sur le relais
+        const receipts =
+          loadMeta()?.receipts !== false
+            ? Object.entries(rc).map(([pk, ids]) =>
+                push(mailboxId(pk), encryptMessage(identity, pk, { id: randomId(), t: Date.now(), k: 'rc', ids: ids.slice(0, 100) }), true).catch(() => {})
+              )
+            : []
         await ack(id, identity.token, rows.map((r) => r.id)) // suppression côté serveur seulement après sauvegarde locale
-        if (newIn > 0) notifyNew(newIn)
-        if (loadMeta()?.receipts !== false) {
-          for (const [pk, ids] of Object.entries(rc)) {
-            try {
-              await push(mailboxId(pk), encryptMessage(identity, pk, { id: randomId(), t: Date.now(), k: 'rc', ids: ids.slice(0, 100) }), true)
-            } catch {}
-          }
-        }
+        await Promise.allSettled(receipts)
       }
     } catch {
       /* hors ligne ou relais indisponible : on réessaie au prochain cycle */
@@ -493,12 +495,25 @@ export default function App() {
 
   useEffect(() => {
     if (phase !== 'app') return
-    poll()
-    const iv = setInterval(poll, POLL_MS)
-    window.addEventListener('online', poll)
+    // Quasi temps réel : relevé toutes les 1,5 s application visible, 10 s en arrière-plan
+    let t
+    let stop = false
+    const tick = async () => {
+      await poll()
+      if (!stop) t = setTimeout(tick, document.hidden ? POLL_HIDDEN_MS : POLL_MS)
+    }
+    const wake = () => {
+      clearTimeout(t)
+      tick()
+    }
+    tick()
+    document.addEventListener('visibilitychange', wake)
+    window.addEventListener('online', wake)
     return () => {
-      clearInterval(iv)
-      window.removeEventListener('online', poll)
+      stop = true
+      clearTimeout(t)
+      document.removeEventListener('visibilitychange', wake)
+      window.removeEventListener('online', wake)
     }
   }, [phase, poll])
 
@@ -546,6 +561,7 @@ export default function App() {
     const status = ok ? 'sent' : 'failed'
     const cur = dataRef.current
     const list = (cur.msgs[c.id] || []).map((x) => (x.id === m.id ? { ...x, status } : x))
+    setTimeout(poll, 600)
     const next = { ...cur, msgs: { ...cur.msgs, [c.id]: list } }
     if (sess.current.key) {
       setD(next)
