@@ -156,3 +156,6 @@ header .who { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .strength { margin: 6px 0 0; } .strength.s0 { color: var(--red); } .strength.s1 { color: #e0a43a; } .strength.s2, .strength.s3 { color: var(--ok); }
 .welcome .version { position: absolute; bottom: calc(14px + env(safe-area-inset-bottom)); margin: 0; opacity: .7; }
 .welcome { position: relative; }
+.notifbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 14px; }
+.notifbar span { flex: 1; }
+.notifbar button:not(.icon) { padding: 6px 12px; background: var(--acc); border-color: var(--acc); color: #fff; }

@@ -59,3 +59,9 @@
 - `supabase/security.sql` : limites de débit par IP (hachée), boîtes inactives purgées après 30 jours, taille de message bornée.
 - Phrase secrète : refusée si elle est faible (moins de 4 mots distincts ou motif courant).
 - Marquer un contact « vérifié » après comparaison du numéro de sécurité ; avertissement si un nouveau code porte le nom d'un contact existant.
+
+## Notifications (application fermée)
+- Web Push : le relais envoie un « réveil » vide (Edge Function `push-notify`), le service worker affiche « Nouveau message ». Aucun contenu, aucun expéditeur.
+- iPhone : uniquement dans l'application installée sur l'écran d'accueil (iOS 16.4 ou plus récent).
+- Mise en place serveur : `supabase/push.sql`, puis insérer les clés VAPID dans `public.config` (jamais dans le dépôt).
+- Les messages de contrôle (accusés, suppressions) ne déclenchent pas de réveil.

@@ -9,7 +9,7 @@ import { compressImage, startRecording, baseMime, OK_MIME } from './media.js'
 import { panic } from './panic.js'
 import InstallPrompt from './InstallPrompt.jsx'
 import { passStrength } from './strength.js'
-import { askNotif, notifState, notifyNew, setBadge } from './notify.js'
+import { askNotif, notifState, notifyNew, setBadge, enablePush, disablePush, pushSupported, isIOS, isStandalone } from './notify.js'
 import { enablePin, unlockWithPin, disablePin, pinProblem, pinSupported, PIN_MAX_TRIES } from './pin.js'
 
 const MAX_TEXT = 4000
@@ -94,6 +94,7 @@ export default function App() {
   const [meta, setMeta] = useState(null)
   const [viewer, setViewer] = useState(null) // média ouvert en plein écran
   const [q, setQ] = useState('')
+  const [nbar, setNbar] = useState(true)
   const [pw, setPw] = useState('')
   const [welcome, setWelcome] = useState(true) // page d'accueil : uniquement à l'ouverture de l'application
   const [passMode, setPassMode] = useState(false) // true : saisie de la phrase au lieu du code à 6 chiffres
@@ -478,7 +479,7 @@ export default function App() {
         if (loadMeta()?.receipts !== false) {
           for (const [pk, ids] of Object.entries(rc)) {
             try {
-              await push(mailboxId(pk), encryptMessage(identity, pk, { id: randomId(), t: Date.now(), k: 'rc', ids: ids.slice(0, 100) }))
+              await push(mailboxId(pk), encryptMessage(identity, pk, { id: randomId(), t: Date.now(), k: 'rc', ids: ids.slice(0, 100) }), true)
             } catch {}
           }
         }
@@ -501,10 +502,31 @@ export default function App() {
     }
   }, [phase, poll])
 
+  // Web Push : (ré)abonnement silencieux à chaque ouverture si les notifications sont autorisées
+  useEffect(() => {
+    if (phase !== 'app' || !relayConfigured) return
+    const { identity } = sess.current
+    if (identity && notifState() === 'granted') enablePush({ id: mailboxId(identity.pk), token: identity.token }).catch(() => {})
+    const onMsg = (e) => e.data?.type === 'poll' && poll()
+    navigator.serviceWorker?.addEventListener('message', onMsg)
+    return () => navigator.serviceWorker?.removeEventListener('message', onMsg)
+  }, [phase, poll])
+
+  const notifCreds = () => ({ id: mailboxId(sess.current.identity.pk), token: sess.current.identity.token })
+  const enableNotifs = async () => {
+    const st = await askNotif()
+    if (st === 'granted') await enablePush(notifCreds())
+    return st
+  }
+  const testNotif = async () => {
+    const { identity } = sess.current
+    await push(mailboxId(identity.pk), randomId() + randomId()) // charge illisible : sert uniquement à réveiller cet appareil
+  }
+
   // ---------- Envoi ----------
-  const pushTo = async (identity, pk, obj) => {
+  const pushTo = async (identity, pk, obj, quiet = false) => {
     try {
-      return Boolean(await push(mailboxId(pk), encryptMessage(identity, pk, obj)))
+      return Boolean(await push(mailboxId(pk), encryptMessage(identity, pk, obj), quiet))
     } catch {
       return false
     }
@@ -623,7 +645,7 @@ export default function App() {
     if (forAll && m.dir === 'out') {
       const targets = c.group ? c.members.filter((p) => p !== identity.pk) : [c.pk]
       const note = { id: randomId(), t: Date.now(), k: 'dl', ids: [m.id], ...(c.group ? { g: c.id } : {}) }
-      for (const pk of targets) await pushTo(identity, pk, note)
+      for (const pk of targets) await pushTo(identity, pk, note, true)
     }
   }
 
@@ -1002,6 +1024,9 @@ export default function App() {
           onLock={lock}
           onEnablePin={enablePinNow}
           onDisablePin={disablePinNow}
+          onEnableNotifs={enableNotifs}
+          onDisableNotifs={() => disablePush(notifCreds())}
+          onTestNotif={testNotif}
         /></div>
         {tabbar('settings')}
       </div>
@@ -1011,6 +1036,13 @@ export default function App() {
     <div className="screen">
       {header()}
       {!relayConfigured && <p className="warn pad">Relais non configuré : l'envoi est désactivé.</p>}
+      {nbar && notifState() === 'default' && pushSupported() && !(isIOS() && !isStandalone()) && (
+        <div className="notifbar">
+          <span>🔔 Être prévenu des nouveaux messages ?</span>
+          <button onClick={async () => { await enableNotifs().catch(() => {}); setNbar(false) }}>Activer</button>
+          <button className="icon" onClick={() => setNbar(false)} aria-label="Plus tard">✕</button>
+        </div>
+      )}
       {(sorted.length > 0 || q) && (
         <div className="search"><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Rechercher" autoComplete="off" /></div>
       )}
@@ -1512,18 +1544,44 @@ function MyCode({ code }) {
   )
 }
 
-function NotifSetting() {
+function NotifSetting({ onEnable, onDisable, onTest }) {
   const [st, setSt] = useState(notifState())
+  const [msg, setMsg] = useState('')
+  const needInstall = isIOS() && !isStandalone()
+  const act = async (fn) => {
+    setMsg('')
+    try {
+      await fn()
+    } catch (e) {
+      setMsg('Échec : ' + (e.message || 'réessayez'))
+    }
+  }
   return (
     <div>
-      {st === 'granted' && <p className="small muted">Activées : « Nouveau message » s'affiche sans jamais montrer le contenu ni l'expéditeur.</p>}
-      {st === 'denied' && <p className="small warn">Bloquées. Autorisez-les dans Réglages iPhone, Notifications, Circle Talk.</p>}
-      {st === 'unsupported' && (
-        <p className="small warn">Non disponibles ici. Sur iPhone, ajoutez d'abord Circle Talk à l'écran d'accueil et ouvrez-le depuis l'icône.</p>
+      {needInstall && (
+        <p className="small warn">Sur iPhone, les notifications ne marchent que dans l'application installée : Safari → Partager → « Sur l'écran d'accueil », puis ouvrez Circle Talk depuis son icône et revenez ici.</p>
       )}
-      {st === 'default' && <button onClick={async () => setSt(await askNotif())}>Activer les notifications</button>}
+      {st === 'unsupported' && !needInstall && <p className="small warn">Non disponibles sur ce navigateur.</p>}
+      {st === 'denied' && <p className="small warn">Bloquées. Autorisez-les dans les réglages du téléphone (Notifications, Circle Talk), puis rouvrez l'application.</p>}
+      {st === 'default' && !needInstall && (
+        <button onClick={() => act(async () => setSt(await onEnable()))}>Activer les notifications</button>
+      )}
+      {st === 'granted' && (
+        <>
+          <p className="small muted">
+            {pushSupported()
+              ? 'Activées, même application fermée : « Nouveau message » s\'affiche, sans contenu ni expéditeur.'
+              : 'Activées tant que l\'application est ouverte (Web Push indisponible ici).'}
+          </p>
+          <div className="row gap">
+            <button onClick={() => act(async () => { await onTest(); setMsg('Test envoyé : fermez l\'application, la notification arrive en quelques secondes.') })}>Envoyer un test</button>
+            <button onClick={() => act(onDisable)}>Désactiver ici</button>
+          </div>
+        </>
+      )}
+      {msg && <p className="small muted">{msg}</p>}
       <p className="small muted">
-        Elles n'arrivent que lorsque Circle Talk est ouvert ou récemment en arrière-plan : une fois l'application fermée, iPhone ne la laisse plus vérifier les messages.
+        Pour réveiller votre téléphone, le service de notification d'Apple ou de Google apprend seulement qu'un message est arrivé pour cet appareil, jamais son contenu ni son expéditeur.
       </p>
     </div>
   )
@@ -1573,7 +1631,7 @@ function PinSetting({ meta, onEnable, onDisable }) {
   )
 }
 
-function Settings({ meta, onChange, onLock, onEnablePin, onDisablePin }) {
+function Settings({ meta, onChange, onLock, onEnablePin, onDisablePin, onEnableNotifs, onDisableNotifs, onTestNotif }) {
   return (
     <div className="pad">
       <label>Verrouillage automatique</label>
@@ -1599,7 +1657,7 @@ function Settings({ meta, onChange, onLock, onEnablePin, onDisablePin }) {
         <option value="off">Désactivés : je n'en envoie pas</option>
       </select>
       <label>Notifications</label>
-      <NotifSetting />
+      <NotifSetting onEnable={onEnableNotifs} onDisable={onDisableNotifs} onTest={onTestNotif} />
       <button className="primary" onClick={onLock}>Verrouiller maintenant</button>
       <p className="small muted">
         Les messages en attente sur le relais sont chiffrés, supprimés dès réception et expirent au bout de 7 jours.

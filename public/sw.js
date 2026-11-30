@@ -1,6 +1,6 @@
 // Service worker minimal : permet d'ouvrir l'application sans réseau (coquille uniquement).
 // Aucun message ni donnée utilisateur n'est jamais mis en cache ici.
-const CACHE = 'cercle-shell-v1'
+const CACHE = 'cercle-shell-v2'
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.webmanifest', '/icon.svg'])))
@@ -36,5 +36,24 @@ self.addEventListener('notificationclick', (e) => {
       const c = list.find((x) => 'focus' in x)
       return c ? c.focus() : self.clients.openWindow('/')
     })
+  )
+})
+
+// Réveil Web Push : aucun contenu reçu. Si l'application est au premier plan on la fait relever ses messages,
+// sinon on affiche une notification générique.
+self.addEventListener('push', (e) => {
+  e.waitUntil(
+    (async () => {
+      const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      const front = wins.find((w) => w.visibilityState === 'visible' && w.focused)
+      if (front) return front.postMessage({ type: 'poll' })
+      await self.registration.showNotification('Circle Talk', {
+        body: 'Nouveau message',
+        tag: 'cercle-new',
+        renotify: true,
+        icon: '/icon-192.png',
+        badge: '/icon-192.png',
+      })
+    })()
   )
 })

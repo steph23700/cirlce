@@ -18,7 +18,9 @@ async function rpc(fn, args) {
 }
 
 export const claim = (id, token) => rpc('cp_claim', { p_id: id, p_token: token })
-export const push = (id, payload) => rpc('cp_push', { p_id: id, p_payload: payload })
+export const push = (id, payload, quiet = false) => rpc('cp_push', { p_id: id, p_payload: payload, p_quiet: quiet })
+export const pushSub = (id, token, sub) => rpc('cp_push_sub', { p_id: id, p_token: token, p_sub: sub })
+export const pushUnsub = (id, token) => rpc('cp_push_unsub', { p_id: id, p_token: token })
 export const pull = (id, token) => rpc('cp_pull', { p_id: id, p_token: token })
 export const ack = (id, token, ids) => rpc('cp_ack', { p_id: id, p_token: token, p_ids: ids })
 export const panicRemote = (id, token) => rpc('cp_panic', { p_id: id, p_token: token })
