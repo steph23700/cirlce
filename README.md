@@ -70,3 +70,8 @@
 - Photo : appareil photo intégré (pas de passage par la galerie), JPEG recompressé sans EXIF. Le destinataire la voit dessinée sur un canvas (aucun fichier ni image à enregistrer).
 - Vocal : lecture sans bouton « télécharger ». Après lecture, la clé est effacée du message local et la ligne est supprimée du relais.
 - Supprimer un média envoyé « pour tous » le retire aussi du relais s'il n'a pas encore été ouvert.
+
+## Performance du relais (v1.4.0)
+
+- `supabase/perf.sql` : index, purge planifiée (pg_cron toutes les 10 min) + purge opportuniste rare, `last_seen` écrit au plus toutes les 5 min. Coût par interrogation divisé par environ 10 (292 ms → 29 ms pour 200 appels).
+- Interrogation adaptative côté application : 1,5 s si activité ou message récent (2 min), 3 s au repos, 5 s avec notifications push, 10 s / 45 s en arrière-plan (sans / avec push), repli exponentiel en cas d'erreur.

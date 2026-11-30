@@ -13,8 +13,14 @@ import { askNotif, notifState, notifyNew, setBadge, enablePush, disablePush, pus
 import { enablePin, unlockWithPin, disablePin, pinProblem, pinSupported, PIN_MAX_TRIES } from './pin.js'
 
 const MAX_TEXT = 4000
+// Cadence d'interrogation adaptative (réduit fortement la charge du relais sans pénaliser la réactivité) :
+// 1,5 s tant que l'utilisateur agit ou qu'un message vient d'arriver/partir ; plus lent ensuite.
 const POLL_MS = 1500
-const POLL_HIDDEN_MS = 10000
+const HOT_MS = 120000 // fenêtre « active » après une action ou un message
+const POLL_IDLE_MS = 3000 // visible mais inactif
+const POLL_IDLE_PUSH_MS = 5000 // idem, notifications push actives (le push réveille l'application)
+const POLL_HIDDEN_MS = 10000 // arrière-plan sans push
+const POLL_HIDDEN_PUSH_MS = 45000 // arrière-plan avec push
 const MAX_MEMBERS = 20
 const previewOf = (m) => m.deleted ? '🚫 Message supprimé' : (m.kind === 'media' ? (m.mt === 'img' ? '📷 Photo' : '🎤 Message vocal') : m.text)
 const validGid = (g) => typeof g === 'string' && /^g_[0-9a-f]{24}$/.test(g)
@@ -114,6 +120,8 @@ export default function App() {
   const lastActive = useRef(Date.now())
   const hiddenAt = useRef(null)
   const polling = useRef(false)
+  const hotAt = useRef(Date.now()) // dernier message reçu ou envoyé
+  const failN = useRef(0) // échecs consécutifs du relais (repli exponentiel)
 
   const setD = (d) => {
     dataRef.current = d
@@ -344,7 +352,9 @@ export default function App() {
     try {
       const id = mailboxId(identity.pk)
       const rows = await pull(id, identity.token)
+      failN.current = 0
       if (!rows?.length) return
+      hotAt.current = Date.now()
       let contacts = [...dataRef.current.contacts]
       const msgs = { ...dataRef.current.msgs }
       const touched = new Set()
@@ -493,7 +503,8 @@ export default function App() {
         await Promise.allSettled(receipts)
       }
     } catch {
-      /* hors ligne ou relais indisponible : on réessaie au prochain cycle */
+      /* hors ligne ou relais indisponible : on réessaie plus tard, avec un délai croissant */
+      failN.current += 1
     } finally {
       polling.current = false
     }
@@ -501,12 +512,19 @@ export default function App() {
 
   useEffect(() => {
     if (phase !== 'app') return
-    // Quasi temps réel : relevé toutes les 1,5 s application visible, 10 s en arrière-plan
+    // Quasi temps réel : 1,5 s quand l'application est active, plus lent au repos ou en arrière-plan
     let t
     let stop = false
+    const nextDelay = () => {
+      if (failN.current) return Math.min(30000, POLL_MS * 2 ** Math.min(failN.current, 5))
+      const push = notifState() === 'granted'
+      if (document.hidden) return push ? POLL_HIDDEN_PUSH_MS : POLL_HIDDEN_MS
+      const hot = Date.now() - Math.max(hotAt.current, lastActive.current) < HOT_MS
+      return hot ? POLL_MS : push ? POLL_IDLE_PUSH_MS : POLL_IDLE_MS
+    }
     const tick = async () => {
       await poll()
-      if (!stop) t = setTimeout(tick, document.hidden ? POLL_HIDDEN_MS : POLL_MS)
+      if (!stop) t = setTimeout(tick, nextDelay())
     }
     const wake = () => {
       clearTimeout(t)
@@ -567,6 +585,7 @@ export default function App() {
     const status = ok ? 'sent' : 'failed'
     const cur = dataRef.current
     const list = (cur.msgs[c.id] || []).map((x) => (x.id === m.id ? { ...x, status } : x))
+    hotAt.current = Date.now()
     setTimeout(poll, 600)
     const next = { ...cur, msgs: { ...cur.msgs, [c.id]: list } }
     if (sess.current.key) {
