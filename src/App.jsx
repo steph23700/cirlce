@@ -615,30 +615,57 @@ export default function App() {
       setD({ ...cur, msgs: { ...cur.msgs, [c.id]: list } })
       await saveMsgs(c.id, list)
     }
-    setViewer({ loading: true })
-    try {
-      const data = await mediaGet(m.mid, mailboxId(identity.pk), identity.token)
-      if (!data) {
-        await patch({ viewed: true, expired: true, mk: null })
-        setViewer(null)
-        alert("Ce média n'est plus disponible.")
-        return
-      }
-      await patch({ viewed: true, mk: null })
+    // Affichage : canvas (rien à enregistrer) ; si le navigateur refuse, repli sur une image temporaire.
+    const show = async (data) => {
       const bytes = decryptMedia(data, m.mk)
-      const blob = new Blob([bytes], { type: m.mime })
+      const blob = new Blob([bytes], { type: m.mime || 'application/octet-stream' })
       if (m.mt === 'img') {
-        const bmp = await createImageBitmap(blob) // dessiné sur un canvas : pas d'image à enregistrer
-        viewerBmp.current = bmp
-        setViewer({ bmp, mt: 'img' })
+        try {
+          const bmp = await createImageBitmap(blob)
+          viewerBmp.current = bmp
+          setViewer({ bmp, mt: 'img' })
+        } catch {
+          const url = URL.createObjectURL(blob)
+          viewerUrl.current = url
+          setViewer({ url, mt: 'img' })
+        }
       } else {
         const url = URL.createObjectURL(blob)
         viewerUrl.current = url
         setViewer({ url, mt: 'aud' })
       }
-    } catch {
-      setViewer(null)
-      alert('Impossible de charger le média. Vérifiez la connexion et réessayez.')
+      await patch({ viewed: true, mk: null }) // clé effacée seulement une fois le média affiché
+    }
+    setViewer({ loading: true })
+    let data
+    try {
+      data = await mediaGet(m.mid, mailboxId(identity.pk), identity.token)
+    } catch (e) {
+      // réseau : le serveur n'a rien consommé, on peut réessayer
+      return setViewer({ error: 'Connexion impossible (' + (e.message || 'réseau') + ').', retry: () => openMedia(c, m) })
+    }
+    if (!data) {
+      await patch({ viewed: true, expired: true, mk: null })
+      return setViewer({ error: "Ce média n'est plus disponible (déjà ouvert ou expiré)." })
+    }
+    try {
+      await show(data)
+    } catch (e) {
+      // le serveur a déjà supprimé le média : on garde les données chiffrées en mémoire pour réessayer
+      const why = (e && (e.name ? e.name + ' : ' : '') + (e.message || '')) || 'erreur inconnue'
+      setViewer({
+        error: 'Affichage impossible — ' + why.slice(0, 140),
+        retry: async () => {
+          setViewer({ loading: true })
+          try {
+            await show(data)
+          } catch (e2) {
+            setViewer({ error: 'Échec à nouveau — ' + String(e2?.message || e2).slice(0, 140), failed: true })
+            await patch({ viewed: true, expired: true, mk: null })
+          }
+        },
+        failed: true,
+      })
     }
   }
 
@@ -941,9 +968,25 @@ export default function App() {
     return (
       <>
       {viewer && (
-        <div className="viewer" onClick={viewer.loading ? undefined : closeViewer}>
+        <div className="viewer" onClick={viewer.loading || viewer.error ? undefined : closeViewer}>
           {viewer.loading && <div className="spin" />}
+          {viewer.error && (
+            <div className="viewerr" onClick={(e) => e.stopPropagation()}>
+              <p>{viewer.error}</p>
+              {viewer.retry && <button className="primary" onClick={viewer.retry}>Réessayer</button>}
+              <button
+                onClick={async () => {
+                  closeViewer()
+                }}
+              >
+                Fermer
+              </button>
+            </div>
+          )}
           {viewer.bmp && <ViewerCanvas bmp={viewer.bmp} />}
+          {viewer.url && viewer.mt === 'img' && (
+            <img src={viewer.url} alt="" draggable={false} onContextMenu={(e) => e.preventDefault()} className="vimg" />
+          )}
           {viewer.url && viewer.mt === 'aud' && (
             <audio
               src={viewer.url}
